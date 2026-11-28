@@ -6,7 +6,9 @@
 It writes a small manifest with the real-flight columns (four fake sites, altitude, heading, pitch), a few
 textured frames, and activations in the format script 20 produces, with altitude, heading and pitch planted
 linearly at layer 2 on top of a per-site offset and noise. It then checks that script 30 finds layer 2 and saves
-weights that read altitude back out, and that script 31 produces every control and the gate table.
+weights that read altitude back out, and that script 31 produces every control and the gate table. Each frame also
+carries a task id that follows its height, the way a pilot's choice of button would, so the prompt-only control has
+something to find.
 The runs it creates in results/ end in -probes and -baselines; delete them afterwards.
 """
 import json
@@ -50,7 +52,8 @@ def main():
                 Image.fromarray(tex).resize((128, 96), Image.NEAREST).save(f)
                 rows.append({"frame_id": f"{site}__f{t:02d}__{i}", "site_or_scene": site, "split": "", "x": rng.uniform(-200, 200),
                              "y": rng.uniform(-200, 200), "altitude_agl": a, "yaw": yaw, "pitch": pitch, "source": "real",
-                             "traj_id": f"{site}__f{t:02d}", "image_path": str(f)})
+                             "traj_id": f"{site}__f{t:02d}", "image_path": str(f),
+                             "task_id": "alt_low" if alt < 40 else "alt_mid" if alt < 65 else "alt_high"})
     man = pd.DataFrame(rows)
     man_path = tmp / "manifest_real.csv"
     man.to_csv(man_path, index=False)
@@ -88,11 +91,18 @@ def main():
     assert z["w"].shape == (D,) and r > 0.9, f"saved weights do not read out log altitude (r={r:.2f})"
 
     o = sh("scripts/31_baselines.py", "--manifest", man_path, "--acts", acts, "--model", "fake-vlm", "--probes_run", run30,
-           "--controls", "pixel", "vision_tower", "random_init", "shuffled", "--shuffles", 3, "--bootstrap_n", 100)
+           "--controls", "pixel", "vision_tower", "random_init", "shuffled", "prompt", "--shuffles", 3, "--bootstrap_n", 100)
     run31 = Path(o.strip().splitlines()[-1].split("written ")[-1])
     base = pd.read_csv(run31 / "baselines.csv")
-    assert set(base.control) == {"pixel", "vision_tower", "random_init", "shuffled"}, set(base.control)
+    assert set(base.control) == {"pixel", "vision_tower", "random_init", "shuffled", "prompt"}, set(base.control)
     assert (run31 / "gate_g1.csv").exists()
+    # three height bands of 25 m each: knowing only the task should put altitude within about 10 m, far better than
+    # chance, and the gate table should list it without it changing the verdict
+    alt = base[(base.target == "altitude") & (base.metric == "mae_m")]
+    by_task, by_chance = alt[alt.control == "prompt"].value.iloc[0], alt[alt.control == "shuffled"].value.mean()
+    assert by_task < 0.6 * by_chance, f"the task alone should predict altitude: {by_task:.1f} m against chance {by_chance:.1f} m"
+    gate = pd.read_csv(run31 / "gate_g1.csv")
+    assert gate.prompt_only.notna().all() and "beats_prompt_only" in gate.columns
     chance = base[(base.control == "shuffled") & (base.target == "heading")].value.mean()
     assert 70 < chance < 110, f"shuffled heading error should sit near 90 deg, got {chance:.0f}"
     shutil.rmtree(tmp)

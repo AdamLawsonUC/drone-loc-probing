@@ -23,6 +23,10 @@ Labels and their limits
   x, y          metres east and north of the session's first GPS fix; empty without a fix (indoors)
   traj_id       the session cut into --segment_s second pieces; the bootstrap resamples these, because
                 neighbouring frames are not independent
+  task_id       what the model was asked to do on this frame: a prompt-bank id, "free" for text the pilot typed,
+                or a schedule id. task_text is the wording the model read; prompt_source says where it came
+                from (bank, free, schedule, idle); prompt_n numbers the pilot's tasks within a run. Sessions
+                recorded before 28 Nov 2026 have task_id only.
 Frames taken on the ground (flying = false) are dropped unless --include_ground is given.
 """
 from __future__ import annotations
@@ -41,7 +45,7 @@ import common  # noqa: E402
 COLUMNS = ["frame_id", "site_or_scene", "split", "x", "y", "altitude_agl", "yaw", "pitch", "tile_id", "tile_rotation",
            "u", "v", "yaw_rel_tile", "localisability", "sun_azimuth", "source", "traj_id", "frame_index", "image_path",
            "flight_id", "timestamp", "lat", "lon", "sats", "altitude_method", "policy", "action", "steer_delta",
-           "model_in_control", "task_id", "chosen"]
+           "model_in_control", "task_id", "chosen", "task_text", "prompt_source", "prompt_n", "battery_pct"]
 
 
 def load_session(flights: Path, session: str, site: str, include_ground: bool, segment_s: float) -> tuple[pd.DataFrame, dict]:
@@ -95,6 +99,11 @@ def load_session(flights: Path, session: str, site: str, include_ground: bool, s
     out["model_in_control"] = tel[keep].map(lambda t: bool(t.get("sticks", False)))
     out["task_id"] = k["task_id"] if "task_id" in k else ""
     out["chosen"] = k["chosen"] if "chosen" in k else k["action"]
+    out["task_text"] = k["task_text"] if "task_text" in k else ""
+    # sessions from before the prompt bank had a timed schedule and no source column
+    out["prompt_source"] = k["prompt_source"] if "prompt_source" in k else np.where(out["task_id"].fillna("").astype(str) != "", "schedule", "")
+    out["prompt_n"] = pd.to_numeric(k["prompt_n"], errors="coerce") if "prompt_n" in k else np.nan
+    out["battery_pct"] = tel[keep].map(lambda t: t.get("battery_pct", np.nan))
     out["source"] = "real"
     out["split"] = ""
     for c in COLUMNS:
@@ -108,7 +117,10 @@ def load_session(flights: Path, session: str, site: str, include_ground: bool, s
                                                                                          np.cos(np.radians(out.yaw)).mean()))))))
                if len(out) else np.nan,
                "pitch_min": out.pitch.min(), "pitch_max": out.pitch.max(), "gps_fix_frac": float(fix.mean()) if len(out) else 0.0,
-               "model_frac": float(out["model_in_control"].mean()) if len(out) else 0.0}
+               "model_frac": float(out["model_in_control"].mean()) if len(out) else 0.0,
+               # how the frames split between kinds of task: free text is recorded but never scored
+               **{f"frames_{src}": int((out["prompt_source"].fillna("") == src).sum()) for src in ("bank", "free", "schedule", "idle")},
+               "pilot_prompts": int(out["prompt_n"].nunique())}
     return out[COLUMNS], summary
 
 
@@ -136,7 +148,9 @@ def main() -> None:
         summaries.append(summ)
         print(f"ok  {s:16s} kept {summ['kept']:5d} of {summ['rows']:5d}  (ground {summ['dropped_ground']}, no frame "
               f"{summ['dropped_no_frame']}, overwritten {summ['dropped_overwritten']})  alt {summ['alt_min']} to {summ['alt_max']} m  pitch {summ['pitch_min']} to "
-              f"{summ['pitch_max']} deg  gps {summ['gps_fix_frac']:.0%}  model flying {summ['model_frac']:.0%}")
+              f"{summ['pitch_max']} deg  gps {summ['gps_fix_frac']:.0%}  model flying {summ['model_frac']:.0%}  "
+              f"tasks: {summ['pilot_prompts']} from the pilot (frames: buttons {summ['frames_bank']}, typed {summ['frames_free']}, "
+              f"idle {summ['frames_idle']}, schedule {summ['frames_schedule']})")
     if not parts or sum(len(p) for p in parts) == 0:
         sys.exit("no frames kept; manifest not written (bench sessions need --include_ground)")
     man = pd.concat(parts, ignore_index=True)

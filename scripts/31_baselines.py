@@ -3,7 +3,7 @@
 
 Usage:
   python scripts/31_baselines.py --manifest data/manifest.csv --acts activations/ \
-      --controls pixel vision_tower random_init shuffled --probes_run results/<probes run_id> --out results/
+      --controls pixel vision_tower random_init shuffled prompt --probes_run results/<probes run_id> --out results/
 
 Controls
   pixel         ridge on cheap handcrafted image statistics (edge density, gradient magnitude, Laplacian-pyramid
@@ -12,12 +12,19 @@ Controls
   vision_tower  the same probe on the image tokens before the language model (vision_tower_img_mean.npy)
   random_init   the same probe on activations/<model>-randinit/<source>/ (run script 20 with --random_init first)
   shuffled      the same probe trained on label-permuted training sets: chance level and its spread
+  prompt        the same probe on nothing but which task the model had been given (one column per task_id in the
+                manifest; every typed task is the one id "free"). No image, no activations. It measures how much
+                of the pose the task alone gives away: the pilot presses "Height 40 m" when he wants the drone
+                high, and the drone then spends that task high. A last-token readout under the flight prompt can
+                see the task text, so it has to beat this number to mean anything. The image-token readout cannot
+                see the task (the picture comes first in the model's input); for it this is a reference line.
 
 Produces, in results/<run_id>/:
   baselines.csv   the probes.csv columns plus `control`. For shuffled, value is the mean over permutations and
                   ci_lo / ci_hi the 2.5 and 97.5 percentiles over permutations.
   gate_g1.csv     with --probes_run: per target, layer and readout, the probe against pixel and vision tower,
-                  and whether the intervals are separated. The verdict for gate G1 is printed.
+                  and whether the intervals are separated. The verdict for gate G1 is printed. prompt_only and
+                  beats_prompt_only are listed beside them; they do not change the verdict.
 """
 from __future__ import annotations
 
@@ -87,7 +94,7 @@ def main() -> None:
     ap.add_argument("--acts", type=Path, default=common.ROOT / "activations", help="the activations/ root")
     ap.add_argument("--model", default="qwen2.5-vl-7b")
     ap.add_argument("--source", default=None)
-    ap.add_argument("--controls", nargs="+", default=pcfg["controls"], choices=["pixel", "vision_tower", "random_init", "shuffled"])
+    ap.add_argument("--controls", nargs="+", default=pcfg["controls"], choices=["pixel", "vision_tower", "random_init", "shuffled", "prompt"])
     ap.add_argument("--targets", nargs="+", default=["altitude", "heading", "pitch", "scene_xy"])
     ap.add_argument("--split", default="scene_heldout", choices=["scene_heldout", "site_heldout", "within_scene", "time_block"])
     ap.add_argument("--probes_run", type=Path, default=None, help="results/<run_id> from script 30, for the G1 table")
@@ -154,6 +161,15 @@ def main() -> None:
             print("ok  vision_tower")
         else:
             print("SKIP vision_tower: vision_tower_img_mean.npy not in the activation folder")
+
+    if "prompt" in args.controls:
+        ids = man["task_id"].fillna("").astype(str) if "task_id" in man.columns else None
+        if ids is None or ids.nunique() < 2:
+            print("SKIP prompt: no task_id column in the manifest, or one task for every frame, so the task gives nothing away")
+        else:
+            onehot = pd.get_dummies(ids).to_numpy(dtype=np.float64)
+            probe_block(onehot, {**base0, "model": "prompt", "layer": -1, "position": "prompt", "prompt": "flight"}, "prompt")
+            print(f"ok  prompt ({onehot.shape[1]} different tasks)")
 
     if "random_init" in args.controls:
         try:
@@ -223,6 +239,14 @@ def main() -> None:
                     d = base[(base.control == c) & (base.target == t.name) & (base.metric == hm) & (base.layer == r.layer)
                              & (base.position == r.position)]
                     row[c] = d.value.iloc[0] if not d.empty else np.nan
+                # what the task alone gives away: listed for every readout, part of the verdict for none
+                d = base[(base.control == "prompt") & (base.target == t.name) & (base.metric == hm)]
+                if d.empty:
+                    row.update({"prompt_only": np.nan, "beats_prompt_only": np.nan})
+                else:
+                    b = d.iloc[0]
+                    row.update({"prompt_only": b.value,
+                                "beats_prompt_only": bool((r.ci_hi < b.ci_lo) if lower else (r.ci_lo > b.ci_hi))})
                 row["represented"] = bool(len(beats) == 2 and all(beats))
                 gate.append(row)
         gate = pd.DataFrame(gate)
@@ -238,6 +262,11 @@ def main() -> None:
             print(f"  {t.name:10s} {hm}: best probe {best.probe:.3f} [{best.probe_lo:.3f}, {best.probe_hi:.3f}] at L{int(best.layer):02d} "
                   f"{best.position}/{best.prompt}; pixel {best.pixel:.3f}; vision tower {best.vision_tower:.3f}; "
                   f"shuffled {best.shuffled:.3f}; passes at {n_pass} of {len(g)} layer-readout combinations")
+            if g.prompt_only.notna().any():
+                last = g[g.position == "last"]
+                n_last = int((last.beats_prompt_only == True).sum())  # noqa: E712
+                print(f"  {'':10s} the task alone gives {g.prompt_only.iloc[0]:.3f}; last-token readouts that beat it: "
+                      f"{n_last} of {len(last)}")
         alt = gate[gate.target == "altitude"]
         if not alt.empty:
             verdict = "PASSED" if alt.represented.any() else "NOT PASSED"

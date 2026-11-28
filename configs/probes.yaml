@@ -40,6 +40,8 @@ probe:
   bootstrap_n: 1000
   mlp_check_best_layer: true
 
-controls: [pixel, vision_tower, random_init, shuffled]
+# prompt (28 Nov): how much of the pose the task alone predicts, now that the pilot chooses the tasks. Skipped by
+# itself on manifests without task ids.
+controls: [pixel, vision_tower, random_init, shuffled, prompt]
 
 high_error_threshold_m: 10
