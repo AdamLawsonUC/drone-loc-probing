@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +49,11 @@ import dji.v5.manager.interfaces.IVirtualStickManager;
  * runner never takes off and never lands: the pilot takes off, flies into
  * the envelope and presses Start.
  *
+ * The pilot gives the model its task while it flies: setPrompt() with the
+ * id of one of the server's prompts (the buttons on the screen), or with
+ * typed text. The task travels with every frame until the next one
+ * replaces it. Before the first one the server uses its idle prompt.
+ *
  * The pilot takes over by moving either stick on the remote controller,
  * by pressing Stop, or with EMERGENCY LAND. A stick input ends the run
  * and returns control within one stick period.
@@ -63,7 +69,10 @@ import dji.v5.manager.interfaces.IVirtualStickManager;
  *  - a reply older than the stale limit is ignored;
  *  - leaving the envelope or the fence by more than the margin, losing
  *    the aircraft link, losing the GPS position while travel is allowed,
- *    landing, or three failed requests in a row ends the run.
+ *    landing, or three failed requests in a row ends the run;
+ *  - the battery reaching the limit (30 %, or more if the server asks
+ *    for more) ends the run: the drone hovers, the sticks are the
+ *    pilot's, and the screen says to land.
  *
  * With sendSticks == false nothing is sent to the aircraft; the loop
  * runs and logs what it would have commanded.
@@ -84,6 +93,11 @@ public class ProbeFlightRunner
     /** Stick deflection (of 660) that counts as the pilot taking over. */
     private static final int TAKEOVER_STICK_THRESHOLD = 120;
     private static final double GIMBAL_ROTATE_DURATION_S = 0.8;
+
+    /** The run ends when the aircraft battery is at or below this. The server may ask for more, never less. */
+    public static final int MIN_BATTERY_PERCENT = 30;
+    /** prompt_id of a task the pilot typed, as opposed to one of the server's prompts. */
+    public static final String FREE_PROMPT_ID = "free";
 
     private static final double METRES_PER_DEG_LAT = 110_540.0;
     private static final double METRES_PER_DEG_LON_EQUATOR = 111_320.0;
@@ -131,8 +145,19 @@ public class ProbeFlightRunner
 
     public static final Envelope INDOOR =
             new Envelope("indoor", 0.5, 2.5, 0.2, 0.4, 0.0, 30.0, 0.0, 0.0);
+    /**
+     * Open ground: 15 to 45 m inside a 40 m fence (28 Nov 2026; was up to 100 m
+     * and 100 m). The run ends 5 m above the ceiling or 10 m beyond the fence.
+     */
     public static final Envelope OUTDOOR =
-            new Envelope("outdoor", 15.0, 100.0, 1.0, 5.0, 3.0, 45.0, 100.0, 15.0);
+            new Envelope("outdoor", 15.0, 45.0, 1.0, 5.0, 3.0, 45.0, 40.0, 10.0);
+    /**
+     * A site with buildings or trees, where the server is started with
+     * --floor-m (tallest thing inside the fence plus 10 m, at most 35 m). The
+     * band is still 30 m deep, so it tops out at 65 m.
+     */
+    public static final Envelope OUTDOOR_OBSTACLES =
+            new Envelope("outdoor-obstacles", 15.0, 65.0, 1.0, 5.0, 3.0, 45.0, 40.0, 10.0);
 
     public interface Listener {
         void onInfo(String message);
@@ -140,6 +165,27 @@ public class ProbeFlightRunner
         void onStep(String line);
         /** Run is over. error == null means a normal end. */
         void onFinished(String summary, @Nullable String error);
+        /** The server's prompt bank for this run, once it is known. idlePrompt may be empty. */
+        void onPrompts(List<FlightServerClient.Prompt> prompts, String idlePrompt);
+        /** The battery reached the limit and the run is ending: the pilot must land. */
+        void onBatteryLow(int percent, int limitPercent);
+    }
+
+    /** The task the pilot last gave. Immutable, so the loop always sends a consistent set of fields. */
+    private static final class PilotPrompt
+    {
+        final String id;
+        final String text;
+        final int number;
+        final long phoneMs;
+
+        PilotPrompt(String id, String text, int number, long phoneMs)
+        {
+            this.id = id;
+            this.text = text;
+            this.number = number;
+            this.phoneMs = phoneMs;
+        }
     }
 
     private final FlightServerClient client;
@@ -164,7 +210,19 @@ public class ProbeFlightRunner
     private volatile double heading = 0.0;
     private volatile double gimbalPitch = Double.NaN;
     private volatile int satelliteCount = 0;
+    /**
+     * Aircraft battery in percent; -1 (or 0) while the aircraft has not reported it. Zero is
+     * treated as "not reported": a drone in the air is not at 0 %, and an empty cache must
+     * not be able to end a run.
+     */
+    private volatile int batteryPct = -1;
     @Nullable private volatile LocationCoordinate3D location = null;
+
+    // The pilot's current task; null until the first one is given in this run.
+    @Nullable private volatile PilotPrompt prompt = null;
+    private int promptCount = 0;
+
+    private volatile int minBatteryPct = MIN_BATTERY_PERCENT;
 
     // Effective envelope for this run (the server's, checked against the preset).
     private volatile double floorM;
@@ -240,6 +298,23 @@ public class ProbeFlightRunner
         return true;
     }
 
+    /**
+     * Give the model a new task. It goes out with the next frame and stays
+     * in force until the next call.
+     *
+     * @param id   id of one of the server's prompts, or FREE_PROMPT_ID for typed text.
+     * @param text the typed text when id is FREE_PROMPT_ID; ignored otherwise.
+     * @return the number of this task within the run (1 for the first).
+     */
+    public synchronized int setPrompt(@NonNull String id, @Nullable String text)
+    {
+        promptCount++;
+        prompt = new PilotPrompt(id,
+                (FREE_PROMPT_ID.equals(id) && text != null) ? text.trim() : "",
+                promptCount, System.currentTimeMillis());
+        return promptCount;
+    }
+
     /** Stop: the drone hovers and control returns to the remote controller. */
     public synchronized void requestStop()
     {
@@ -265,6 +340,7 @@ public class ProbeFlightRunner
         String endError = null;
         String endSummary = "Run stopped by pilot.";
         FileWriter log = null;
+        int batteryAtEnd = -1;   // set when the battery limit ended the run
 
         registerTelemetryListeners();
         seedTelemetry();
@@ -295,9 +371,14 @@ public class ProbeFlightRunner
                     health.model, health.session, floorM, ceilingM, maxVerticalMps,
                     health.rttMs, clockOffsetS));
             listener.onInfo(String.format(Locale.ENGLISH,
-                    "Authority: travel %.1f m/s inside %.0f m, turn %.0f deg/s, camera tilt %s, %d task(s).",
+                    "Authority: travel %.1f m/s inside %.0f m, turn %.0f deg/s, camera tilt %s, "
+                            + "%d task button(s), %d scheduled task(s).",
                     maxHorizontalMps, fenceRadiusM, maxYawDps,
-                    health.gimbalStepDeg > 0 ? "yes" : "no", health.taskCount));
+                    health.gimbalStepDeg > 0 ? "yes" : "no", health.prompts.size(), health.taskCount));
+
+            listener.onPrompts(health.prompts, health.idlePrompt);
+
+            minBatteryPct = (int) Math.max(MIN_BATTERY_PERCENT, Math.ceil(health.minBatteryPct));
 
             // 2. Home point for the geofence and for the distance telemetry.
             LocationCoordinate3D start = location;
@@ -321,6 +402,18 @@ public class ProbeFlightRunner
                 if (maxHorizontalMps > 0 && !hasHome)
                     throw new RunAbort("No GPS position, so there can be no geofence. Wait for "
                             + "a GPS lock, or use a config without horizontal travel.");
+
+                int batteryAtStart = batteryPct;
+                if (batteryAtStart <= 0)
+                    listener.onInfo("Battery level not reported by the aircraft, so the "
+                            + minBatteryPct + "% rule cannot end the run for you. Watch it yourself.");
+                else if (batteryAtStart <= minBatteryPct)
+                    throw new RunAbort(String.format(Locale.ENGLISH,
+                            "Battery %d%% is at or below the %d%% limit. Land and change the battery.",
+                            batteryAtStart, minBatteryPct));
+                else
+                    listener.onInfo(String.format(Locale.ENGLISH,
+                            "Battery %d%%. The run ends by itself at %d%%.", batteryAtStart, minBatteryPct));
 
                 if (health.gimbalStepDeg > 0)
                     setGimbalModeQuietly();
@@ -348,6 +441,12 @@ public class ProbeFlightRunner
 
                 if (pilotTookOver)
                     break;
+
+                int battery = batteryPct;
+                if (sendSticks && battery > 0 && battery <= minBatteryPct) {
+                    batteryAtEnd = battery;
+                    break;
+                }
 
                 if (connectionKnown && !droneConnected && sendSticks)
                     throw new RunAbort("Drone disconnected.");
@@ -441,16 +540,23 @@ public class ProbeFlightRunner
                         seq, taskId.isEmpty() ? "" : "[" + taskId + "]", altAtCapture, shownAction,
                         rttMs, note.isEmpty() ? "" : "  [" + note + "]"));
 
+                PilotPrompt given = prompt;
                 writeLog(log, seq, captureMs, altAtCapture, taskId, chosen, action,
-                        rttMs, serverMs, probe, note, raw);
+                        rttMs, serverMs, probe, note, raw, (given != null) ? given.number : 0);
 
                 long sleepMs = periodMs - (System.currentTimeMillis() - loopStart);
                 if (sleepMs > 0)
                     Thread.sleep(sleepMs);
             }
 
-            if (pilotTookOver)
+            if (pilotTookOver) {
                 endSummary = "Pilot took over with the sticks. You have control.";
+            }
+            else if (batteryAtEnd >= 0) {
+                endSummary = String.format(Locale.ENGLISH,
+                        "BATTERY %d%% - run ended at the %d%% limit. The drone is hovering and "
+                                + "the sticks are yours. LAND NOW.", batteryAtEnd, minBatteryPct);
+            }
         }
         catch (RunAbort e) {
             endError = e.getMessage();
@@ -478,6 +584,10 @@ public class ProbeFlightRunner
                 running = false;
                 thread = null;
             }
+
+            // After cleanup, so the sticks really are the pilot's when the alarm sounds.
+            if (batteryAtEnd >= 0 && endError == null)
+                listener.onBatteryLow(batteryAtEnd, minBatteryPct);
 
             listener.onFinished(endError != null ? "Run aborted." : endSummary, endError);
         }
@@ -538,6 +648,20 @@ public class ProbeFlightRunner
         json.put("applied_right_mps", appliedRight);
         json.put("applied_yaw_dps", appliedYaw);
         json.put("envelope", preset.name);
+
+        int battery = batteryPct;
+        if (battery > 0)
+            json.put("battery_pct", battery);
+
+        // The pilot's task. prompt_ts is when it was given, on the server clock like ts.
+        PilotPrompt given = prompt;
+        if (given != null) {
+            json.put("prompt_id", given.id);
+            json.put("prompt_n", given.number);
+            json.put("prompt_ts", given.phoneMs / 1000.0 + clockOffsetS);
+            if (!given.text.isEmpty())
+                json.put("prompt_text", given.text);
+        }
 
         double pitch = gimbalPitch;
         if (Double.isFinite(pitch))
@@ -902,7 +1026,7 @@ public class ProbeFlightRunner
             FileWriter writer = new FileWriter(file);
             writer.write("t_phone_ms,seq,rel_alt,yaw,gimbal_pitch,lat,lon,sats,home_dist_m,task_id,chosen,"
                     + "action,applied_up_mps,applied_forward_mps,applied_right_mps,applied_yaw_dps,"
-                    + "rtt_ms,server_ms,probe_readout,sticks,note,raw_text\n");
+                    + "rtt_ms,server_ms,probe_readout,sticks,note,raw_text,prompt_n,battery_pct\n");
             listener.onInfo("Phone log: " + file.getAbsolutePath());
             return writer;
         }
@@ -919,7 +1043,7 @@ public class ProbeFlightRunner
 
     private void writeLog(@Nullable FileWriter log, long seq, long captureMs, double alt,
                           String taskId, String chosen, String action, long rttMs,
-                          double serverMs, double probe, String note, String raw)
+                          double serverMs, double probe, String note, String raw, int promptNumber)
     {
         if (log == null)
             return;
@@ -929,7 +1053,7 @@ public class ProbeFlightRunner
 
         try {
             log.write(String.format(Locale.ENGLISH,
-                    "%d,%d,%.2f,%.1f,%s,%s,%s,%d,%s,%s,%s,%s,%.3f,%.3f,%.3f,%.2f,%d,%s,%s,%b,%s,%s\n",
+                    "%d,%d,%.2f,%.1f,%s,%s,%s,%d,%s,%s,%s,%s,%.3f,%.3f,%.3f,%.2f,%d,%s,%s,%b,%s,%s,%d,%d\n",
                     captureMs, seq, alt, heading,
                     num(gimbalPitch, "%.1f"),
                     fix ? String.format(Locale.ENGLISH, "%.7f", loc.getLatitude()) : "",
@@ -941,7 +1065,7 @@ public class ProbeFlightRunner
                     rttMs,
                     num(serverMs, "%.1f"),
                     num(probe, "%.4f"),
-                    sendSticks, clean(note), clean(raw)));
+                    sendSticks, clean(note), clean(raw), promptNumber, batteryPct));
             log.flush();
         }
         catch (IOException e) {
@@ -996,6 +1120,10 @@ public class ProbeFlightRunner
                 KeyTools.createKey(FlightControllerKey.KeyGPSSatelliteCount), 0);
         satelliteCount = (cachedSatellites != null) ? cachedSatellites : 0;
 
+        Integer cachedBattery = KeyManager.getInstance().getValue(
+                KeyTools.createKey(FlightControllerKey.KeyBatteryPowerPercent), -1);
+        batteryPct = (cachedBattery != null) ? cachedBattery : -1;
+
         Attitude cachedGimbal = KeyManager.getInstance().getValue(
                 KeyTools.createKey(GimbalKey.KeyGimbalAttitude), (Attitude) null);
         if (cachedGimbal != null && cachedGimbal.getPitch() != null
@@ -1046,6 +1174,14 @@ public class ProbeFlightRunner
                 this,
                 (oldValue, newValue) ->
                         satelliteCount = (newValue != null) ? newValue : 0);
+
+        KeyManager.getInstance().listen(
+                KeyTools.createKey(FlightControllerKey.KeyBatteryPowerPercent),
+                this,
+                (oldValue, newValue) -> {
+                    if (newValue != null)
+                        batteryPct = newValue;
+                });
 
         KeyManager.getInstance().listen(
                 KeyTools.createKey(GimbalKey.KeyGimbalAttitude),

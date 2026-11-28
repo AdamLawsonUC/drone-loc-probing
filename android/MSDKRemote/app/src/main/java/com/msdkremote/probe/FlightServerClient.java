@@ -3,6 +3,7 @@ package com.msdkremote.probe;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -15,11 +16,13 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Client for the drone-loc-probing flight server (scripts/80_flight_server.py).
  *
- *   GET  /health  -> server state, server clock and the flight envelope
+ *   GET  /health  -> server state, server clock, the flight envelope and the prompt bank
  *   POST /act     -> multipart image + telemetry JSON, returns the action
  *
  * All calls block; run them off the UI thread.
@@ -28,6 +31,24 @@ public class FlightServerClient
 {
     private static final int CONNECT_TIMEOUT_MS = 3_000;
     private static final int READ_TIMEOUT_MS = 6_000;
+
+    /** One entry of the server's prompt bank: a task the pilot can give the model with one button. */
+    public static class Prompt
+    {
+        /** What is sent back to the server as "prompt_id". */
+        public final String id;
+        /** The words on the button. */
+        public final String label;
+        /** What the model is told, word for word. Shown to the pilot, never edited here. */
+        public final String instruction;
+
+        public Prompt(@NonNull String id, @NonNull String label, @NonNull String instruction)
+        {
+            this.id = id;
+            this.label = label;
+            this.instruction = instruction;
+        }
+    }
 
     /** Reply of GET /health. */
     public static class Health
@@ -52,6 +73,12 @@ public class FlightServerClient
         public double geofenceRadiusM = Double.NaN;
         public String actionVocab = "";
         public int taskCount = 0;
+        /** The server's prompt bank, in button order. Empty when the config has none. */
+        public final List<Prompt> prompts = new ArrayList<>();
+        /** Bank id the model is given until the pilot presses a button; empty if none. */
+        public String idlePrompt = "";
+        /** Battery level at which the run must end; 0 when the server sets none. */
+        public double minBatteryPct = 0.0;
         public boolean tokenRequired = false;
         public long rttMs = 0;
     }
@@ -63,6 +90,8 @@ public class FlightServerClient
         /** What the model asked for, before the server's envelope. */
         public String chosen = "";
         public String taskId = "";
+        /** Where the task came from: bank, free, schedule or idle. */
+        public String promptSource = "";
         public double verticalMps = 0.0;
         public double forwardMps = 0.0;
         public double rightMps = 0.0;
@@ -135,6 +164,24 @@ public class FlightServerClient
                 health.gimbalMinDeg = envelope.optDouble("gimbal_min_deg", -90.0);
                 health.gimbalMaxDeg = envelope.optDouble("gimbal_max_deg", 0.0);
                 health.geofenceRadiusM = envelope.optDouble("geofence_radius_m", Double.NaN);
+                health.minBatteryPct = finite(envelope.optDouble("min_battery_pct", 0.0));
+            }
+
+            health.idlePrompt = json.optString("idle_prompt", "");
+            JSONArray prompts = json.optJSONArray("prompts");
+            if (prompts != null) {
+                for (int i = 0; i < prompts.length(); i++) {
+                    JSONObject item = prompts.optJSONObject(i);
+                    if (item == null)
+                        continue;
+
+                    String id = item.optString("id", "");
+                    if (id.isEmpty())
+                        continue;
+
+                    health.prompts.add(new Prompt(id, item.optString("label", id),
+                            item.optString("instruction", "")));
+                }
             }
             return health;
         }
@@ -218,6 +265,7 @@ public class FlightServerClient
             act.action = json.optString("action", "hold");
             act.chosen = json.optString("chosen", act.action);
             act.taskId = json.optString("task_id", "");
+            act.promptSource = json.optString("prompt_source", "");
             act.verticalMps = finite(json.optDouble("vertical_mps", 0.0));
             act.forwardMps = finite(json.optDouble("forward_mps", 0.0));
             act.rightMps = finite(json.optDouble("right_mps", 0.0));

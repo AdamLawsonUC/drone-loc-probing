@@ -36,12 +36,22 @@ If the patch does not apply (a fork that has moved on), do it by hand:
 
 ## What the screen does and does not do
 
-- It never takes off, lands, yaws or moves horizontally. You take off and fly into the envelope by hand, then
-  press Start. Stop zeroes the command and hands control back to the remote controller.
-- "Send stick commands" is off by default. Off is a bench test: the loop runs, the server logs, nothing reaches
-  the aircraft.
-- Presets: Indoor (0.5 to 2.5 m, 0.2 m/s) and Outdoor (15 to 60 m, 0.5 m/s). The server's envelope must sit
-  inside the chosen preset or the run refuses to start; the server's tighter numbers are then the ones used.
+- The run itself never takes off or lands (the screen has separate Take off and Land buttons for the pilot). You
+  take off and fly into the envelope by hand, then press Start. Since 19 Nov 2026 the model may travel, turn, climb,
+  descend and tilt the camera, as far as the server's config allows. Stop zeroes the command and hands control back
+  to the remote controller; so does moving a stick.
+- "Model flies" is off by default. Off is a bench test or an observe flight: the loop runs, the server logs,
+  nothing reaches the aircraft.
+- Presets: Indoor (0.5 to 2.5 m), Outdoor on open ground (15 to 45 m, fence up to 40 m) and Outdoor at a site with
+  obstacles (15 to 65 m, for a server started with `--floor-m`). The server's envelope must sit inside the chosen
+  preset or the run refuses to start; the server's tighter numbers are then the ones used.
+- Tasks (28 Nov 2026): while a run is on, the setup fields make way for one button per prompt in the server's bank
+  (`prompts` in the config, sent in `/health`) and a box for typed tasks. A press gives the model that task until
+  the next press; the task's id, number and time go out with every frame. Holding a button shows its wording.
+- Battery: the run ends at 30% (or higher if the server's `envelope.min_battery_pct` asks for more). The drone
+  hovers, control is back with the pilot, the phone sounds an alarm. A run does not start at or below the limit.
+- "Test connection" also prints the drone's own height limit (Max Altitude in DJI Fly), read by key name at run
+  time. It only reads it. If the SDK has no such key, the line says so.
 - A command is held for two loop periods and then decays to hover, so a dropped link means hover.
 - The run ends by itself if the aircraft leaves the envelope by more than the margin, the link to the aircraft
   drops, the aircraft lands, or three requests fail in a row.
@@ -50,4 +60,6 @@ If the patch does not apply (a fork that has moved on), do it by hand:
 
 Status: type-checked against stub versions of the Android and DJI APIs and exercised against the real server
 with the same request format; first Android Studio build on 14 Nov 2026 found the manifest merge conflict fixed above. See
-`docs/hardware_bringup.md` for the test order.
+`docs/hardware_bringup.md` for the test order. The 28 Nov changes (task buttons, battery rule, presets, height-limit
+line) are type-checked the same way and have not yet been built or run on a phone:
+`docs/data_collection_protocol.md` section 3 is their bench test.
