@@ -98,8 +98,8 @@ This is the reference for what the 1 Hz loop can do when the altitude estimate i
 
 ## Stage 7: outdoors
 
-Same three policies with the default config (`configs/flight.yaml`: 15 to 60 m, 0.5 m/s, target 30 m), app on
-Outdoor. Take off by hand and climb to about 20 m before pressing Start.
+Same three policies with the default config (`configs/flight.yaml`: 15 to 45 m, 0.5 m/s, target 30 m), app on
+Outdoor (open ground). Take off by hand and climb to about 20 m before pressing Start.
 
 ```
 docker/run_server.sh --policy pattern --save-frames --session field01

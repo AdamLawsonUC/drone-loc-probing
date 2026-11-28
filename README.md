@@ -54,6 +54,12 @@ Endpoints: `GET /health`, `POST /act` (multipart `image`, optional `instruction`
 `POST /steer` (`{"delta": 30.0}` shifts the probe readout by that much in its own units; `0` disables).
 Every `/act` call is appended to `flights/<session>/commands.csv`.
 
+Outdoor model flights use `configs/flight_explore.yaml`: 15 to 45 m, a 40 m fence, and a bank of tasks that the
+pilot gives the model from buttons in the app (or by typing). Every task given is listed in
+`flights/<session>/prompts.csv`. `--floor-m <m>` raises the band at a site with buildings or trees. The procedure is
+`docs/data_collection_protocol.md`; `python tests/smoke_prompts.py` checks the server, the bank and scripts 61 and
+63 without a GPU or a drone.
+
 Docker on the A100:
 
 ```
