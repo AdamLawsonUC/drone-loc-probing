@@ -3,8 +3,9 @@
 #   docker/run_server.sh --model qwen2.5-vl-7b --config configs/flight_observe.yaml --save-frames --save-activations --session <name>
 
 envelope:
-  floor_m: 15            # relative altitude; the app also sets the SDK altitude limit as a hard stop
-  ceiling_m: 60
+  floor_m: 15            # height above the take-off point. The app enforces the same band; the drone's own
+                         # limit is separate and is set by hand in DJI Fly (protocol, section 2)
+  ceiling_m: 45            # 28 Nov: was 60; the app's Outdoor preset stops at 50 m
   max_vertical_mps: 0.5  # magnitude of climb/descend commands
   command_rate_hz: 2.0   # observe sessions: the app sends two frames a second (stick commands OFF)
   hold_on_stale_s: 3.0   # if the newest frame is older than this, return hold

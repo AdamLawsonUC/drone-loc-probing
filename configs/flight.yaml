@@ -1,8 +1,9 @@
 # Flight server configuration (tier 2 bounded-authority flights). The app enforces the same envelope.
 
 envelope:
-  floor_m: 15            # relative altitude; the app also sets the SDK altitude limit as a hard stop
-  ceiling_m: 60
+  floor_m: 15            # height above the take-off point. The app enforces the same band; the drone's own
+                         # limit is separate and is set by hand in DJI Fly (protocol, section 2)
+  ceiling_m: 45            # 28 Nov: was 60; the app's Outdoor preset stops at 50 m
   max_vertical_mps: 0.5  # magnitude of climb/descend commands
   command_rate_hz: 1.0   # server refuses to return a non-hold command faster than this
   hold_on_stale_s: 3.0   # if the newest frame is older than this, return hold

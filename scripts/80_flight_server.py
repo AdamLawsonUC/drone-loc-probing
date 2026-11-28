@@ -8,17 +8,20 @@ Usage:
   python scripts/80_flight_server.py --model qwen2.5-vl-7b --port 8765     # real policy
   python scripts/80_flight_server.py --model qwen2.5-vl-7b --probes results/<run>/probes/ --steer altitude
   add --config configs/flight_indoor.yaml for the indoor envelope, --save-frames to keep every frame received,
-  --save-activations to keep the model's residual stream for every frame (model policy only)
+  --save-activations to keep the model's residual stream for every frame (model policy only),
+  --floor-m 25 to raise the whole height band at a site with buildings or trees (see "Height band" below)
 
 Endpoints
   GET  /health                       -> {"status", "model", "steer_delta", "uptime_s", "session", "server_time",
-                                         "envelope"}. server_time lets the app express its timestamps on the
-                                         server clock; envelope lets the app check it agrees before flying.
+                                         "envelope", "prompts"}. server_time lets the app express its timestamps on
+                                         the server clock; envelope lets the app check it agrees before flying;
+                                         prompts is the bank the app shows as buttons (id, label, instruction).
   POST /act                          multipart: image (jpeg/png), instruction (optional), telemetry (JSON string,
                                      optional: {"ts": s on the server clock, "seq": n, "rel_alt": m, "yaw": deg,
-                                     "gimbal_pitch": deg, "lat": deg, "lon": deg, "sats": n, ...})
+                                     "gimbal_pitch": deg, "lat": deg, "lon": deg, "sats": n, "prompt_id": id,
+                                     "prompt_text": typed text, "prompt_n": n, "prompt_ts": s, ...})
                                      -> {"action", "vertical_mps", "raw_text", "probe_readout", "steer_delta",
-                                         "server_ms", "frame_ms", "session", "note"}
+                                         "server_ms", "frame_ms", "session", "note", "task_id", "prompt_source"}
   POST /steer                        json {"delta": float}   shifts the probe readout by delta; 0 disables
 
 Actions. The config's policy.action_vocab lists the words the model may answer with. Besides climb, hold and
@@ -27,8 +30,25 @@ tilt_down (camera). Each reply becomes one short move at the envelope's fixed sp
 forward_mps, right_mps, yaw_dps and gimbal_delta_deg. `chosen` is what the model asked for, `action` what the
 envelope allowed. Horizontal moves need a geofence: the app sends its distance and bearing from where the run
 started, and a move that would carry the drone further out once it is at the radius becomes a hold.
-The config's tasks list is a schedule of instructions (id, seconds, instruction) that replaces {task} in the
-prompt, by time since the app pressed Start; it gives the model reasons to change height, heading and camera angle.
+
+Tasks. {task} in the prompt is what the model is asked to do on this frame. It comes from, in this order:
+  1. the pilot, through the app: a button of the config's prompt bank (telemetry prompt_id = an id in `prompts`),
+     or text the pilot typed (prompt_id = "free", prompt_text = the text). It stays in force until the next one.
+  2. the config's `tasks` list, if it has one: a schedule (id, seconds, instruction) by time since Start.
+  3. the config's policy.idle_prompt, a bank id: what the model is told before the pilot has pressed anything.
+Each bank entry is {id, label, instruction, target}. The target is never shown to the model; it is what
+63_score_commands.py marks the moves against. Typed text has no target, so it is logged and left unmarked.
+Every frame's row in commands.csv carries task_id, task_text, prompt_source (bank, free, schedule or idle),
+prompt_n and prompt_ts, and flights/<session>/prompts.csv has one row for every task given, in order, so the
+full list of what the model was asked is on record.
+The picture comes before the task text in the model's input. That order matters to the analysis: the image
+tokens cannot see the task, so the img_mean readout cannot have learned the pose from what the pilot asked for.
+
+Height band. envelope.floor_m and ceiling_m are heights above the take-off point. --floor-m raises the floor for
+a site with buildings or trees (tallest thing inside the fence plus 10 m) and keeps the band the same size, so
+the ceiling rises with it; it may not exceed envelope.max_site_floor_m. Height prompts follow the band: {h_low},
+{h_mid} and {h_high} in a label or instruction, and the same words as an altitude target, are the floor plus the
+offsets in policy.height_levels.
 
 If the environment variable FLIGHT_TOKEN is set, /act and /steer require the header X-Flight-Token with that value.
 
@@ -67,6 +87,65 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
+
+# ----------------------------------------------------------------------------------------------- prompt bank
+RESERVED_PROMPT_IDS = ("free", "idle", "")
+MAX_FREE_TEXT_CHARS = 200
+
+
+def shift_band(cfg: dict, floor_m: float) -> None:
+    """Raise the floor for a site with obstacles, keeping the band the same size. Changes cfg in place."""
+    env = cfg["envelope"]
+    lo = float(env["floor_m"])
+    hi = float(env.get("max_site_floor_m", lo))
+    if not lo <= floor_m <= hi:
+        sys.exit(f"--floor-m {floor_m:g} is outside what this config allows ({lo:g} to {hi:g} m). "
+                 f"A site that needs a higher floor is not one to fly with the model.")
+    band = float(env["ceiling_m"]) - lo
+    env["floor_m"], env["ceiling_m"] = float(floor_m), float(floor_m) + band
+    if cfg.get("policy", {}).get("target_altitude_m") is not None:      # the baro policy's target moves with the band
+        cfg["policy"]["target_altitude_m"] = float(cfg["policy"]["target_altitude_m"]) + float(floor_m) - lo
+
+
+def resolve_prompts(cfg: dict) -> list:
+    """The config's prompt bank with the height words filled in from the envelope. Exits on a bank that cannot work."""
+    env = cfg["envelope"]
+    levels = cfg.get("policy", {}).get("height_levels") or {}
+    heights = {str(k): int(round(float(env["floor_m"]) + float(v))) for k, v in levels.items()}
+
+    def fill(text: str) -> str:
+        for k, v in heights.items():
+            text = text.replace("{" + k + "}", str(v))
+        return text
+
+    out, seen = [], set()
+    for p in cfg.get("prompts") or []:
+        pid = str(p.get("id", "")).strip()
+        if pid in RESERVED_PROMPT_IDS or pid in seen:
+            sys.exit(f"prompt bank: id {pid!r} is missing, reserved or used twice")
+        seen.add(pid)
+        target = dict(p.get("target") or {})
+        if isinstance(target.get("altitude_m"), str):
+            if target["altitude_m"] not in heights:
+                sys.exit(f"prompt {pid}: altitude target {target['altitude_m']!r} is not in policy.height_levels")
+            target["altitude_m"] = heights[target["altitude_m"]]
+        if "altitude_m" in target and not float(env["floor_m"]) <= float(target["altitude_m"]) <= float(env["ceiling_m"]):
+            sys.exit(f"prompt {pid}: target {target['altitude_m']} m is outside the envelope "
+                     f"({env['floor_m']} to {env['ceiling_m']} m), so the model could never reach it")
+        text = fill(str(p.get("instruction", ""))).strip()
+        if not text or "{" in text:
+            sys.exit(f"prompt {pid}: empty instruction, or a placeholder that policy.height_levels does not define")
+        out.append({"id": pid, "label": fill(str(p.get("label", pid))), "instruction": text, "target": target or None})
+    idle = cfg.get("policy", {}).get("idle_prompt")
+    if idle and str(idle) not in seen:
+        sys.exit(f"policy.idle_prompt {idle!r} is not an id in the prompt bank")
+    return out
+
+
+def clean_free_text(text) -> str:
+    """Typed text as it goes to the model: one line, no control characters, capped in length."""
+    text = re.sub(r"\s+", " ", "".join(ch for ch in str(text or "") if ch.isprintable() or ch.isspace())).strip()
+    return text[:MAX_FREE_TEXT_CHARS]
 
 
 # ----------------------------------------------------------------------------------------------- policies
@@ -217,6 +296,8 @@ class QwenPolicy:
         import torch
         side = self.cfg["policy"]["image_max_side_px"]
         image.thumbnail((side, side))
+        # Picture first, then the text. Keep this order: the image tokens then cannot attend to the task, so a probe
+        # on them (img_mean) cannot pick up the pose from what the pilot asked for. Only the last token can.
         msgs = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": instruction}]}]
         text = self.processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
         inputs = self.processor(text=[text], images=[image], return_tensors="pt").to(self.model.device)
@@ -263,16 +344,38 @@ class Server:
         self.log_path = common.ensure_dir(common.ROOT / cfg["logging"]["session_dir"] / session) / "commands.csv"
         self.frames_dir = common.ensure_dir(self.log_path.parent / "frames") if save_frames else None
         self.acts_dir = common.ensure_dir(self.log_path.parent / "activations") if save_activations else None
+        # The prompt bank, with height words already filled in. It is written back into cfg so that session.json
+        # records the exact text and target of every button, which is what 63_score_commands.py reads.
+        cfg["prompts"] = resolve_prompts(cfg)
+        self.bank = {p["id"]: p for p in cfg["prompts"]}
+        self.fields = list(self.LOG_FIELDS)
         if self.log_path.exists():
-            with self.log_path.open() as f:
-                self.n_calls = max(0, sum(1 for _ in csv.reader(f)) - 1)   # continue numbering in a reused session
-        if not self.log_path.exists():
-            self.log_path.write_text("timestamp,frame_ts,rel_alt,raw_text,action,vertical_mps,probe_readout,steer_delta,"
-                                     "server_ms,frame_ms,note,seq,yaw,gimbal_pitch,lat,lon,sats,frame_file,telemetry_json,"
-                                     "task_id,chosen,forward_mps,right_mps,yaw_dps,gimbal_delta_deg,home_dist_m\n")
+            with self.log_path.open(newline="") as f:
+                rows = list(csv.reader(f))
+            self.n_calls = max(0, len(rows) - 1)                           # continue numbering in a reused session
+            if rows and rows[0]:
+                self.fields = rows[0]             # a session begun by an older server keeps the columns it has
+        else:
+            self.log_path.write_text(",".join(self.fields) + "\n")
+        # One row per task given, in order: the record of what the model was asked and when.
+        self.prompt_log = self.log_path.parent / "prompts.csv"
+        self.run_index, self._last_task_key = 0, None
+        if self.prompt_log.exists():
+            with self.prompt_log.open(newline="") as f:
+                runs = [r.get("run") for r in csv.DictReader(f)]
+            self.run_index = max([int(r) for r in runs if str(r).isdigit()], default=0)
+        else:
+            self.prompt_log.write_text(",".join(self.PROMPT_LOG_FIELDS) + "\n")
         common.dump_json(self.log_path.parent / "session.json", {
             "session": session, "policy": policy.name, "config": cfg, "git_hash": common.git_hash(short=False),
             "command": " ".join(sys.argv), "started": dt.datetime.now().isoformat(timespec="seconds")})
+
+    LOG_FIELDS = ["timestamp", "frame_ts", "rel_alt", "raw_text", "action", "vertical_mps", "probe_readout", "steer_delta",
+                  "server_ms", "frame_ms", "note", "seq", "yaw", "gimbal_pitch", "lat", "lon", "sats", "frame_file",
+                  "telemetry_json", "task_id", "chosen", "forward_mps", "right_mps", "yaw_dps", "gimbal_delta_deg",
+                  "home_dist_m", "task_text", "prompt_source", "prompt_n", "prompt_ts"]
+    PROMPT_LOG_FIELDS = ["timestamp", "run", "prompt_n", "prompt_ts", "task_id", "source", "text", "target",
+                         "first_frame_file", "first_seq"]
 
     # Body-frame meaning of each action word: (forward, right, up, clockwise turn, camera tilt), as signs.
     MOVES = {
@@ -302,7 +405,7 @@ class Server:
                 best, best_pos = a, m.start()
         return best
 
-    def current_task(self, telemetry: dict) -> tuple[str, str]:
+    def scheduled_task(self, telemetry: dict) -> tuple[str, str]:
         """(task id, task text) from the config's schedule, by time since the app pressed Start. Loops."""
         tasks = self.cfg.get("tasks") or []
         if not tasks:
@@ -317,6 +420,62 @@ class Server:
                 return str(k["id"]), str(k["instruction"])
             t -= float(k["seconds"])
         return str(tasks[-1]["id"]), str(tasks[-1]["instruction"])
+
+    def current_task(self, telemetry: dict) -> dict:
+        """What the model is asked to do on this frame: {id, text, source, n, ts, target, note}.
+
+        source is bank (a button in the app), free (text the pilot typed), schedule (the config's timed list) or
+        idle (nothing given yet). A prompt from the pilot wins over the schedule. An id this server does not know,
+        or empty typed text, falls back to the schedule or the idle prompt and says so in note."""
+        pid = str(telemetry.get("prompt_id") or "").strip()
+        n, ts, note = telemetry.get("prompt_n"), telemetry.get("prompt_ts"), ""
+        if pid == "free":
+            text = clean_free_text(telemetry.get("prompt_text"))
+            if text:
+                return {"id": "free", "text": text, "source": "free", "n": n, "ts": ts, "target": None, "note": ""}
+            note = "empty_prompt"
+        elif pid:
+            p = self.bank.get(pid)
+            if p:
+                return {"id": pid, "text": p["instruction"], "source": "bank", "n": n, "ts": ts,
+                        "target": p["target"], "note": ""}
+            note = "unknown_prompt"
+        tid, text = self.scheduled_task(telemetry)
+        if tid:
+            target = next((k.get("target") for k in self.cfg.get("tasks") or [] if str(k["id"]) == tid), None)
+            return {"id": tid, "text": text, "source": "schedule", "n": None, "ts": None, "target": target, "note": note}
+        idle = self.bank.get(str(self.cfg["policy"].get("idle_prompt") or ""))
+        if idle:
+            return {"id": idle["id"], "text": idle["instruction"], "source": "idle", "n": None, "ts": None,
+                    "target": idle["target"], "note": note}
+        return {"id": "", "text": "", "source": "", "n": None, "ts": None, "target": None, "note": note}
+
+    def log_task_change(self, task: dict, telemetry: dict, frame_file: str) -> None:
+        """Append to prompts.csv when the task differs from the previous frame's. Call with the lock held."""
+        if telemetry.get("seq") == 1:
+            self.run_index += 1                      # the app pressed Start again
+        key = (self.run_index, task["source"], task["id"], task["n"], task["text"])
+        if key == self._last_task_key:
+            return
+        self._last_task_key = key
+        row = {"timestamp": dt.datetime.now().isoformat(timespec="milliseconds"), "run": self.run_index,
+               "prompt_n": task["n"], "prompt_ts": task["ts"], "task_id": task["id"], "source": task["source"],
+               "text": task["text"], "target": json.dumps(task["target"], separators=(",", ":")) if task["target"] else "",
+               "first_frame_file": frame_file, "first_seq": telemetry.get("seq")}
+        with self.prompt_log.open("a", newline="") as f:
+            csv.writer(f).writerow([row.get(k) for k in self.PROMPT_LOG_FIELDS])
+
+    def health(self) -> dict:
+        env = self.cfg["envelope"]
+        return {"status": "ok", "model": self.policy.name,
+                "steer_delta": getattr(getattr(self.policy, "hook", None), "delta", 0.0),
+                "uptime_s": round(time.time() - self.t_start, 1), "session": self.session,
+                "server_time": time.time(), "envelope": env,
+                "target_altitude_m": self.cfg["policy"].get("target_altitude_m"), "token_required": bool(self.token),
+                "action_vocab": self.vocab(), "n_tasks": len(self.cfg.get("tasks") or []),
+                # the targets stay on the server: the app only needs what to show and what the model will read
+                "prompts": [{"id": p["id"], "label": p["label"], "instruction": p["instruction"]} for p in self.cfg["prompts"]],
+                "idle_prompt": str(self.cfg["policy"].get("idle_prompt") or "")}
 
     def apply_envelope(self, action: str, telemetry: dict) -> tuple[str, str]:
         env = self.cfg["envelope"]
@@ -365,7 +524,8 @@ class Server:
     def handle(self, image_bytes: bytes, instruction: Optional[str], telemetry: dict) -> dict:
         t0 = time.time()
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-        task_id, task_text = self.current_task(telemetry)
+        task = self.current_task(telemetry)
+        task_id, task_text = task["id"], task["text"]
         if telemetry.get("seq") == 1:
             self.feedback = ""                       # a new run in the app starts without history
         instr = instruction or self.cfg["policy"]["prompt"].format(
@@ -379,6 +539,7 @@ class Server:
             if self.frames_dir is not None:
                 frame_file = f"frames/{self.n_calls:06d}.jpg"
                 (self.log_path.parent / frame_file).write_bytes(image_bytes)
+            self.log_task_change(task, telemetry, frame_file)
             raw, readout = self.policy.act(img, instr, telemetry)
             acts = getattr(self.policy, "last_acts", None)
             if self.acts_dir is not None and acts is not None:
@@ -391,6 +552,7 @@ class Server:
                 self.feedback = self.cfg["policy"]["fence_feedback"].format(move=chosen)
             elif chosen != "hold":
                 self.feedback = ""
+            note = " ".join(x for x in (note, task["note"]) if x)
         env = self.cfg["envelope"]
         fwd, right, up, turn, tilt = self.MOVES[action]
         vertical = up * float(env["max_vertical_mps"])
@@ -401,16 +563,21 @@ class Server:
         server_ms = (time.time() - t0) * 1000
         frame_ms = (time.time() - float(telemetry["ts"])) * 1000 if telemetry.get("ts") else None
         delta = getattr(getattr(self.policy, "hook", None), "delta", 0.0)
-        row = [dt.datetime.now().isoformat(timespec="milliseconds"), telemetry.get("ts"), telemetry.get("rel_alt"),
-               raw.replace("\n", " ").replace(",", ";"), action, vertical, readout, delta, round(server_ms, 1),
-               None if frame_ms is None else round(frame_ms, 1), note, seq, telemetry.get("yaw"),
-               telemetry.get("gimbal_pitch"), telemetry.get("lat"), telemetry.get("lon"), telemetry.get("sats"),
-               frame_file, json.dumps(telemetry, separators=(",", ":")),
-               task_id, chosen, forward_mps, right_mps, yaw_dps, gimbal_delta, telemetry.get("home_dist_m")]
+        row = {"timestamp": dt.datetime.now().isoformat(timespec="milliseconds"), "frame_ts": telemetry.get("ts"),
+               "rel_alt": telemetry.get("rel_alt"), "raw_text": raw.replace("\n", " ").replace(",", ";"),
+               "action": action, "vertical_mps": vertical, "probe_readout": readout, "steer_delta": delta,
+               "server_ms": round(server_ms, 1), "frame_ms": None if frame_ms is None else round(frame_ms, 1),
+               "note": note, "seq": seq, "yaw": telemetry.get("yaw"), "gimbal_pitch": telemetry.get("gimbal_pitch"),
+               "lat": telemetry.get("lat"), "lon": telemetry.get("lon"), "sats": telemetry.get("sats"),
+               "frame_file": frame_file, "telemetry_json": json.dumps(telemetry, separators=(",", ":")),
+               "task_id": task_id, "chosen": chosen, "forward_mps": forward_mps, "right_mps": right_mps,
+               "yaw_dps": yaw_dps, "gimbal_delta_deg": gimbal_delta, "home_dist_m": telemetry.get("home_dist_m"),
+               "task_text": task_text, "prompt_source": task["source"], "prompt_n": task["n"], "prompt_ts": task["ts"]}
         with self.log_path.open("a", newline="") as f:
-            csv.writer(f).writerow(row)
+            csv.writer(f).writerow([row.get(k) for k in self.fields])
         return {"action": action, "vertical_mps": vertical, "forward_mps": forward_mps, "right_mps": right_mps,
                 "yaw_dps": yaw_dps, "gimbal_delta_deg": gimbal_delta, "chosen": chosen, "task_id": task_id,
+                "prompt_source": task["source"], "prompt_n": task["n"],
                 "raw_text": raw, "probe_readout": readout, "steer_delta": delta, "server_ms": round(server_ms, 1),
                 "frame_ms": frame_ms, "session": self.session, "note": note}
 
@@ -425,12 +592,7 @@ def build_app(server: Server):
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "model": server.policy.name,
-                "steer_delta": getattr(getattr(server.policy, "hook", None), "delta", 0.0),
-                "uptime_s": round(time.time() - server.t_start, 1), "session": server.session,
-                "server_time": time.time(), "envelope": server.cfg["envelope"],
-                "target_altitude_m": server.cfg["policy"].get("target_altitude_m"), "token_required": bool(server.token),
-                "action_vocab": server.vocab(), "n_tasks": len(server.cfg.get("tasks") or [])}
+        return server.health()
 
     @app.post("/act")
     async def act(image: UploadFile = File(...), instruction: Optional[str] = Form(None), telemetry: Optional[str] = Form(None),
@@ -466,9 +628,14 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--session", default=None, help="flights/<session>; default is a timestamp")
     ap.add_argument("--config", type=Path, default=common.CONFIGS / "flight.yaml")
+    ap.add_argument("--floor-m", type=float, default=None,
+                    help="raise the floor for a site with buildings or trees (tallest thing inside the fence plus "
+                         "10 m); the ceiling and the height prompts rise with it")
     args = ap.parse_args()
 
     cfg = common.load_yaml(args.config)
+    if args.floor_m is not None:
+        shift_band(cfg, args.floor_m)
     session = args.session or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     kind = args.policy or ("dry-run" if (args.dry_run or not args.model) else "model")
     if kind == "pattern":
@@ -495,6 +662,12 @@ def main() -> None:
           f"{cfg['policy'].get('target_altitude_m')} m; token {'required' if token else 'not set'}; "
           f"frames {'saved' if args.save_frames else 'not saved'}; "
           f"activations {'saved' if server.acts_dir is not None else 'not saved'}")
+    if server.bank:
+        print(f"prompt bank ({len(server.bank)} buttons in the app; before the first one the model is told: "
+              f"{cfg['policy'].get('idle_prompt') or 'nothing'}):")
+        for p in cfg["prompts"]:
+            target = json.dumps(p["target"], separators=(",", ":")) if p["target"] else "not marked"
+            print(f"  {p['id']:12s} {p['label']:14s} {target:36s} {p['instruction']}")
 
     import uvicorn
     uvicorn.run(build_app(server), host=args.host, port=args.port, log_level="warning")
