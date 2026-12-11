@@ -77,6 +77,11 @@ public class FlightServerClient
         public final List<Prompt> prompts = new ArrayList<>();
         /** Bank id the model is given until the pilot presses a button; empty if none. */
         public String idlePrompt = "";
+        /**
+         * False when the server gives the tasks itself, on a timer, and ignores any task
+         * sent by the app (a fixed-script config). True for servers that do not say.
+         */
+        public boolean pilotPrompts = true;
         /** Battery level at which the run must end; 0 when the server sets none. */
         public double minBatteryPct = 0.0;
         public boolean tokenRequired = false;
@@ -168,6 +173,7 @@ public class FlightServerClient
             }
 
             health.idlePrompt = json.optString("idle_prompt", "");
+            health.pilotPrompts = json.optBoolean("pilot_prompts", true);
             JSONArray prompts = json.optJSONArray("prompts");
             if (prompts != null) {
                 for (int i = 0; i < prompts.length(); i++) {

@@ -1,0 +1,37 @@
+# Package versions for a rented GPU machine: exactly what wolfgang's Docker image had for every flight so far
+# (results/*/env.lock, identical from 11 Nov to 10 Dec 2026), so activations from the two machines can be pooled.
+# Needs Python 3.11 or 3.12. cloud/setup.sh installs this file; do not install it by hand without reading that.
+#
+# torch 2.5.1+cu121 and torchvision 0.20.1+cu121 are NOT listed here: cloud/setup.sh installs them first, from
+# the PyTorch cu121 index, and then checks the versions. Listing them here would fetch a different CUDA build.
+
+# the model
+transformers==4.57.6
+tokenizers==0.22.2
+huggingface_hub==0.36.2
+hf-xet==1.8.0
+safetensors==0.8.0
+accelerate==1.15.0
+qwen-vl-utils==0.0.14       # its video library (av) is left unpinned: 18.1.0, which wolfgang had, was withdrawn; the flight server never uses it
+regex==2026.11.9
+
+# pictures and arrays (pillow decodes and resizes every frame, so its version matters as much as torch's)
+numpy==2.1.2
+pillow==10.2.0
+
+# flight server and client
+fastapi==0.162.4
+starlette==1.10.0
+pydantic==2.14.3
+pydantic_core==2.50.4
+uvicorn[standard]==0.54.0
+python-multipart==0.0.33
+pyyaml>=6.0
+requests>=2.31
+
+# analysis scripts (61, 63, 22, 30, 31)
+pandas==3.1.1
+scipy==1.17.1
+scikit-learn==1.9.1
+nnsight==0.8.2
+tqdm>=4.66

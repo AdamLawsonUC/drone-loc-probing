@@ -53,6 +53,8 @@ import dji.v5.manager.interfaces.IVirtualStickManager;
  * id of one of the server's prompts (the buttons on the screen), or with
  * typed text. The task travels with every frame until the next one
  * replaces it. Before the first one the server uses its idle prompt.
+ * A server running a fixed script gives the tasks itself, on a timer, and
+ * ignores setPrompt(); the screen then shows no task controls.
  *
  * The pilot takes over by moving either stick on the remote controller,
  * by pressing Stop, or with EMERGENCY LAND. A stick input ends the run
@@ -146,6 +148,15 @@ public class ProbeFlightRunner
     public static final Envelope INDOOR =
             new Envelope("indoor", 0.5, 2.5, 0.2, 0.4, 0.0, 30.0, 0.0, 0.0);
     /**
+     * Low flights over clear, flat ground (11 Dec 2026): 2 to 20 m inside a
+     * fence 20 m across (10 m radius) around where Start is pressed. Moves
+     * are slow: at most 0.5 m/s up or down and 1 m/s over the ground. The
+     * run ends 1 m outside the height band (below 1 m, above 21 m) or 3 m
+     * beyond the fence (13 m from the start point).
+     */
+    public static final Envelope OUTDOOR_LOW =
+            new Envelope("outdoor-low", 2.0, 20.0, 0.5, 1.0, 1.0, 45.0, 10.0, 3.0);
+    /**
      * Open ground: 15 to 45 m inside a 40 m fence (28 Nov 2026; was up to 100 m
      * and 100 m). The run ends 5 m above the ceiling or 10 m beyond the fence.
      */
@@ -165,8 +176,13 @@ public class ProbeFlightRunner
         void onStep(String line);
         /** Run is over. error == null means a normal end. */
         void onFinished(String summary, @Nullable String error);
-        /** The server's prompt bank for this run, once it is known. idlePrompt may be empty. */
-        void onPrompts(List<FlightServerClient.Prompt> prompts, String idlePrompt);
+        /**
+         * How this run's server gives the model its tasks, once it is known: its prompt
+         * bank (may be empty), its idle prompt, and whether it runs a timed script by itself.
+         */
+        void onTasks(FlightServerClient.Health health);
+        /** The task the server reports for the current frame changed. taskId is never empty. */
+        void onServerTask(String taskId);
         /** The battery reached the limit and the run is ending: the pilot must land. */
         void onBatteryLow(int percent, int limitPercent);
     }
@@ -376,7 +392,7 @@ public class ProbeFlightRunner
                     maxHorizontalMps, fenceRadiusM, maxYawDps,
                     health.gimbalStepDeg > 0 ? "yes" : "no", health.prompts.size(), health.taskCount));
 
-            listener.onPrompts(health.prompts, health.idlePrompt);
+            listener.onTasks(health);
 
             minBatteryPct = (int) Math.max(MIN_BATTERY_PERCENT, Math.ceil(health.minBatteryPct));
 
@@ -434,6 +450,7 @@ public class ProbeFlightRunner
             int failures = 0;
             long seq = 0;
             long runStartMs = System.currentTimeMillis();
+            String lastTaskId = "";
 
             while (running) {
                 long loopStart = System.currentTimeMillis();
@@ -528,6 +545,11 @@ public class ProbeFlightRunner
                 if (failures >= MAX_CONSECUTIVE_FAILURES)
                     throw new RunAbort("Three failed requests in a row (" + note + ").");
 
+                if (!taskId.isEmpty() && !taskId.equals(lastTaskId)) {
+                    lastTaskId = taskId;
+                    listener.onServerTask(taskId);
+                }
+
                 String fence = fenceNote;
                 if (!fence.isEmpty())
                     note = note.isEmpty() ? fence : note + " " + fence;
@@ -593,13 +615,19 @@ public class ProbeFlightRunner
         }
     }
 
-    /** The server's envelope must sit inside the preset chosen in the app. */
-    private void checkEnvelope(FlightServerClient.Health health) throws RunAbort
+    /**
+     * Why a server's envelope does not fit a preset, or null when it fits.
+     * The run uses it at Start; the screen uses it at Test connection, so
+     * the pilot hears about a wrong preset before taking off.
+     */
+    @Nullable
+    public static String envelopeProblem(@NonNull Envelope preset,
+                                         @NonNull FlightServerClient.Health health)
     {
         if (Double.isNaN(health.floorM) || Double.isNaN(health.ceilingM)
                 || Double.isNaN(health.maxVerticalMps))
-            throw new RunAbort("Server /health reports no envelope - update "
-                    + "scripts/80_flight_server.py on the server.");
+            return "Server /health reports no envelope - update "
+                    + "scripts/80_flight_server.py on the server.";
 
         boolean travel = health.maxHorizontalMps > 0;
         double radius = Double.isNaN(health.geofenceRadiusM) ? 0.0 : health.geofenceRadiusM;
@@ -612,13 +640,25 @@ public class ProbeFlightRunner
                 && health.yawRateDps <= preset.maxYawDps + 1e-6
                 && (!travel || (radius > 0 && radius <= preset.maxRadiusM + 1e-6));
 
-        if (!inside)
-            throw new RunAbort(String.format(Locale.ENGLISH,
-                    "Envelope mismatch. Server: %.1f to %.1f m, %.2f m/s vertical, %.1f m/s "
-                            + "horizontal, fence %.0f m, turn %.0f deg/s. App preset %s. Pick the "
-                            + "other preset, or start the server with a matching config.",
-                    health.floorM, health.ceilingM, health.maxVerticalMps, health.maxHorizontalMps,
-                    radius, health.yawRateDps, preset));
+        if (inside)
+            return null;
+
+        return String.format(Locale.ENGLISH,
+                "Envelope mismatch. Server: %.1f to %.1f m, %.2f m/s vertical, %.1f m/s "
+                        + "horizontal, fence %.0f m, turn %.0f deg/s. App preset %s. Pick the "
+                        + "preset that fits, or start the server with a matching config.",
+                health.floorM, health.ceilingM, health.maxVerticalMps, health.maxHorizontalMps,
+                radius, health.yawRateDps, preset);
+    }
+
+    /** The server's envelope must sit inside the preset chosen in the app. */
+    private void checkEnvelope(FlightServerClient.Health health) throws RunAbort
+    {
+        String problem = envelopeProblem(preset, health);
+        if (problem != null)
+            throw new RunAbort(problem);
+
+        double radius = Double.isNaN(health.geofenceRadiusM) ? 0.0 : health.geofenceRadiusM;
 
         floorM = health.floorM;
         ceilingM = health.ceilingM;

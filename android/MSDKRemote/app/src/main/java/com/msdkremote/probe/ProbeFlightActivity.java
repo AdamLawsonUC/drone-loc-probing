@@ -2,6 +2,7 @@ package com.msdkremote.probe;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -36,7 +37,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.msdkremote.vla.FrameSnapshotter;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -56,14 +59,24 @@ import dji.v5.manager.interfaces.ICameraStreamManager;
 /**
  * Screen for the drone-loc-probing flight server link.
  *
- * Enter the server address, pick the envelope (indoor, outdoor or an outdoor
- * site with obstacles), test the connection, then start. With "Model flies"
- * off the loop runs as a bench test and nothing reaches the aircraft.
+ * Enter the server address, pick the envelope (indoor, outdoor low, outdoor
+ * or an outdoor site with obstacles), test the connection, then start. With
+ * "Model flies" off the loop runs as a bench test and nothing reaches the
+ * aircraft.
  *
- * While a run is on, the setup fields make way for the task buttons: one per
- * prompt in the server's bank, plus a box for typed tasks. Pressing one gives
- * the model that task until the next press. The layout is built in code, so
- * this screen needs no layout or string resources.
+ * While a run is on, the setup fields make way for the task area. With a
+ * server that has a prompt bank it holds one button per prompt, plus a box
+ * for typed tasks; pressing one gives the model that task until the next
+ * press. With a server that runs a fixed script (it reports pilot_prompts
+ * false) there is nothing to press: the area only shows the task the
+ * server's timer has given the model. The layout is built in code, so this
+ * screen needs no layout or string resources.
+ *
+ * A status line under the EMERGENCY LAND button is always visible. It says
+ * where the task buttons are (they only show during a run), whether the
+ * chosen preset fits the server, and why a run did not start or stopped.
+ * The first line of the log says which build this is and when it was put on
+ * the phone, so an out-of-date install is easy to spot.
  */
 public class ProbeFlightActivity extends AppCompatActivity implements ProbeFlightRunner.Listener
 {
@@ -75,6 +88,16 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     /** Same cap as the server applies to typed tasks. */
     private static final int MAX_FREE_TEXT_CHARS = 200;
     private static final int ACTIVE_PROMPT_COLOR = Color.rgb(21, 101, 192);
+    private static final int PROBLEM_COLOR = Color.rgb(198, 40, 40);
+
+    /** Shown in the title and the first log line. Change it whenever this screen changes. */
+    private static final String APP_BUILD_LABEL = "v4 low + timer";
+
+    /** In the order they are tried when the screen suggests a preset for a server. */
+    private static final ProbeFlightRunner.Envelope[] PRESETS = {
+            ProbeFlightRunner.INDOOR, ProbeFlightRunner.OUTDOOR_LOW,
+            ProbeFlightRunner.OUTDOOR, ProbeFlightRunner.OUTDOOR_OBSTACLES
+    };
 
     private final FrameSnapshotter snapshotter = new FrameSnapshotter();
     private ProbeFlightRunner runner = null;
@@ -83,9 +106,17 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
 
     private EditText editServer;
     private EditText editToken;
+    private RadioGroup presetGroup;
     private RadioButton radioIndoor;
+    private RadioButton radioLow;
+    private RadioButton radioOutdoor;
     private RadioButton radioObstacles;
     private CheckBox checkSticks;
+    /** Always visible: where the task buttons are, preset problems, why a run stopped. */
+    private TextView textStatus;
+    @Nullable private ColorStateList statusTextColors = null;
+    /** False from Start until the first frame has gone round, i.e. until the run's checks passed. */
+    private boolean runConfirmed = false;
     /** Server, token, preset and "Model flies": shown between runs. */
     private LinearLayout setupPanel;
     /** Current task, task buttons and the typed-task box: shown during a run. */
@@ -93,6 +124,14 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     private LinearLayout promptGrid;
     private TextView textTask;
     private EditText editFreeText;
+    /** The typed-task box and its Send button: hidden when the server gives the tasks itself. */
+    private View freeTextRow;
+
+    /** True when the server runs a fixed script on a timer and ignores tasks from this screen. */
+    private boolean timerTasks = false;
+    private int timerTaskCount = 0;
+    /** The task the server last reported for a frame of the current run; empty before the first. */
+    private String serverTaskId = "";
 
     // The server's prompt bank and the buttons built from it, in the same order.
     private final List<FlightServerClient.Prompt> promptBank = new ArrayList<>();
@@ -173,21 +212,34 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(buildLayout());
-        setTitle("Probe flight (server link)");
+        setTitle("Probe flight (" + APP_BUILD_LABEL + ")");
 
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         editServer.setText(prefs.getString("server", DEFAULT_SERVER));
         editToken.setText(prefs.getString("token", ""));
+
+        // The preset used last time. Indoor, the smallest envelope, on a first launch.
+        String savedPreset = prefs.getString("preset", ProbeFlightRunner.INDOOR.name);
+        if (ProbeFlightRunner.OUTDOOR_LOW.name.equals(savedPreset))
+            presetGroup.check(radioLow.getId());
+        else if (ProbeFlightRunner.OUTDOOR.name.equals(savedPreset))
+            presetGroup.check(radioOutdoor.getId());
+        else if (ProbeFlightRunner.OUTDOOR_OBSTACLES.name.equals(savedPreset))
+            presetGroup.check(radioObstacles.getId());
 
         buttonTest.setOnClickListener(v -> testConnection());
         buttonStart.setOnClickListener(v -> confirmAndStart());
         buttonStop.setOnClickListener(v -> stopRun());
 
         setRunningUi(false);
-        appendLog("1. Start the flight server on wolfgang.\n"
-                + "2. Test connection.\n"
+        setStatus("Tasks: not loaded yet. Press Test connection.", false);
+        appendLog("App build: " + APP_BUILD_LABEL + " (low preset 2 to 20 m, timer tasks, task buttons, "
+                + "30% battery rule). " + installedText());
+        appendLog("1. Start the flight server (wolfgang or the cloud machine) and the tunnel on the laptop.\n"
+                + "2. Pick the preset that matches the server config, then Test connection.\n"
                 + "3. Take off, fly into the envelope, tick 'Model flies', Start.\n"
-                + "4. Give the model its tasks with the buttons that appear. It holds until the first one.\n"
+                + "4. Fixed-script server: nothing to press, the timer gives the tasks. "
+                + "Button server: give the tasks with the buttons that appear.\n"
                 + "5. To take over: move a stick on the controller, or press Stop.");
     }
 
@@ -214,13 +266,18 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         editToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         setupPanel.addView(editToken, matchWrap());
 
-        // Three presets, one per line: the labels are too long to sit side by side in portrait.
+        // One preset per line: the labels are too long to sit side by side in portrait.
         RadioGroup group = new RadioGroup(this);
+        presetGroup = group;
         group.setOrientation(RadioGroup.VERTICAL);
         radioIndoor = new RadioButton(this);
         radioIndoor.setId(View.generateViewId());
         radioIndoor.setText("Indoor (" + describe(ProbeFlightRunner.INDOOR) + ")");
-        RadioButton radioOutdoor = new RadioButton(this);
+        radioLow = new RadioButton(this);
+        radioLow.setId(View.generateViewId());
+        radioLow.setText(String.format(Locale.ENGLISH, "Outdoor, low (%s, area %.0f m across)",
+                describe(ProbeFlightRunner.OUTDOOR_LOW), 2 * ProbeFlightRunner.OUTDOOR_LOW.maxRadiusM));
+        radioOutdoor = new RadioButton(this);
         radioOutdoor.setId(View.generateViewId());
         radioOutdoor.setText("Outdoor, open ground (" + describe(ProbeFlightRunner.OUTDOOR) + ")");
         radioObstacles = new RadioButton(this);
@@ -228,6 +285,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         radioObstacles.setText("Outdoor, obstacles (" + describe(ProbeFlightRunner.OUTDOOR_OBSTACLES)
                 + ", server --floor-m)");
         group.addView(radioIndoor);
+        group.addView(radioLow);
         group.addView(radioOutdoor);
         group.addView(radioObstacles);
         group.check(radioIndoor.getId());
@@ -272,6 +330,12 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         buttonEmergency.setTypeface(Typeface.DEFAULT_BOLD);
         buttonEmergency.setOnClickListener(v -> emergencyStop());
         root.addView(buttonEmergency, matchWrap());
+
+        textStatus = new TextView(this);
+        textStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        textStatus.setTextSize(14);
+        statusTextColors = textStatus.getTextColors();
+        root.addView(textStatus, matchWrap());
 
         root.addView(buildPromptPanel(), matchWrap());
 
@@ -331,6 +395,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         textRow.addView(buttonSendText, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         promptPanel.addView(textRow, matchWrap());
+        freeTextRow = textRow;
 
         return promptPanel;
     }
@@ -344,9 +409,91 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     {
         if (radioIndoor.isChecked())
             return ProbeFlightRunner.INDOOR;
+        if (radioLow.isChecked())
+            return ProbeFlightRunner.OUTDOOR_LOW;
         if (radioObstacles.isChecked())
             return ProbeFlightRunner.OUTDOOR_OBSTACLES;
         return ProbeFlightRunner.OUTDOOR;
+    }
+
+    private static String presetLabel(ProbeFlightRunner.Envelope preset)
+    {
+        if (preset == ProbeFlightRunner.INDOOR)
+            return "Indoor";
+        if (preset == ProbeFlightRunner.OUTDOOR_LOW)
+            return "Outdoor, low";
+        if (preset == ProbeFlightRunner.OUTDOOR_OBSTACLES)
+            return "Outdoor, obstacles";
+        return "Outdoor, open ground";
+    }
+
+    /** The first preset this server's envelope fits inside, or null if none does. */
+    @Nullable
+    private static ProbeFlightRunner.Envelope fittingPreset(FlightServerClient.Health health)
+    {
+        for (ProbeFlightRunner.Envelope preset : PRESETS) {
+            if (ProbeFlightRunner.envelopeProblem(preset, health) == null)
+                return preset;
+        }
+        return null;
+    }
+
+    /** The always-visible line under the EMERGENCY LAND button. Problems are shown in red. */
+    private void setStatus(String text, boolean problem)
+    {
+        textStatus.setText(text);
+        if (problem)
+            textStatus.setTextColor(PROBLEM_COLOR);
+        else if (statusTextColors != null)
+            textStatus.setTextColor(statusTextColors);
+    }
+
+    /** After a successful Test connection: are the task buttons loaded, and does the preset fit? */
+    private void showConnectionStatus(FlightServerClient.Health health)
+    {
+        ProbeFlightRunner.Envelope chosen = selectedPreset();
+        String problem = ProbeFlightRunner.envelopeProblem(chosen, health);
+
+        if (problem != null) {
+            ProbeFlightRunner.Envelope fits = fittingPreset(health);
+            String text;
+            if (Double.isNaN(health.floorM) || Double.isNaN(health.ceilingM))
+                text = problem;
+            else
+                text = String.format(Locale.ENGLISH,
+                        "WRONG PRESET: this server flies %.0f to %.0f m, which does not fit \"%s\". %s",
+                        health.floorM, health.ceilingM, presetLabel(chosen),
+                        (fits != null)
+                                ? "Choose \"" + presetLabel(fits) + "\" before Start."
+                                : "No preset in this app fits it: check the server config.");
+            setStatus(text, true);
+            appendLog(text);
+            return;
+        }
+
+        if (!health.pilotPrompts)
+            setStatus(String.format(Locale.ENGLISH,
+                    "Connected. The server gives the tasks itself, on a timer (%d in its script). "
+                            + "Nothing to press: take off, then Start.", health.taskCount), false);
+        else if (health.prompts.isEmpty())
+            setStatus("Connected. This server config has no task buttons.", false);
+        else
+            setStatus(String.format(Locale.ENGLISH,
+                    "Connected: %d task buttons loaded. They appear here once a run is on "
+                            + "(take off, then Start).", health.prompts.size()), false);
+    }
+
+    /** When this copy of the app was last put on the phone, so an out-of-date install is easy to spot. */
+    private String installedText()
+    {
+        try {
+            long updated = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+            return "Installed on this phone "
+                    + new SimpleDateFormat("d MMM HH:mm", Locale.ENGLISH).format(new Date(updated)) + ".";
+        }
+        catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return "Install time not available.";
+        }
     }
 
     private static LinearLayout.LayoutParams matchWrap()
@@ -441,8 +588,13 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
             final FlightServerClient.Health health = tested;
             runOnUiThread(() -> {
                 appendLog(message);
-                if (health != null)
-                    showPrompts(health.prompts, health.idlePrompt);
+                if (health != null) {
+                    showPrompts(health);
+                    showConnectionStatus(health);
+                }
+                else {
+                    setStatus("No connection to the flight server. Details are in the log.", true);
+                }
                 reportAircraftHeightLimit();
                 buttonTest.setEnabled(true);
             });
@@ -482,6 +634,10 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
 
     private static String describeBank(FlightServerClient.Health health)
     {
+        if (!health.pilotPrompts)
+            return "Tasks: the server gives them itself, on a timer (" + health.taskCount
+                    + " in its script). No buttons, and nothing typed here reaches the model.";
+
         if (health.prompts.isEmpty())
             return "Tasks: this server config has no task buttons"
                     + (health.taskCount > 0 ? " (it runs its own schedule of " + health.taskCount + ")." : ".");
@@ -566,11 +722,20 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
 
     // ==================== Tasks for the model ====================
 
-    /** Build one button per prompt of the server's bank, three to a row, in the server's order. */
-    private void showPrompts(List<FlightServerClient.Prompt> prompts, String idlePrompt)
+    /**
+     * Build the task area for a server: one button per prompt of its bank, three to a row, in
+     * the server's order. A server that gives the tasks itself gets no buttons and no typed-task box.
+     */
+    private void showPrompts(FlightServerClient.Health health)
     {
+        final String idlePrompt = health.idlePrompt;
+        timerTasks = !health.pilotPrompts;
+        timerTaskCount = health.taskCount;
+        freeTextRow.setVisibility(timerTasks ? View.GONE : View.VISIBLE);
+
         promptBank.clear();
-        promptBank.addAll(prompts);
+        if (!timerTasks)
+            promptBank.addAll(health.prompts);
         promptButtons.clear();
         promptBackgrounds.clear();
         promptGrid.removeAllViews();
@@ -624,6 +789,10 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
             appendLog("Tasks reach the model only while a run is on. Press Start first.");
             return;
         }
+        if (timerTasks) {
+            appendLog("This server gives the tasks itself, on a timer. Nothing was sent.");
+            return;
+        }
 
         activePromptNumber = current.setPrompt(id, text);
         activePromptId = id;
@@ -649,7 +818,12 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     /** Show the task in force and mark its button. */
     private void showCurrentTask()
     {
-        if (!activePromptId.isEmpty())
+        if (timerTasks)
+            textTask.setText(serverTaskId.isEmpty()
+                    ? String.format(Locale.ENGLISH, "The server's timer gives the tasks (%d in its script). "
+                            + "Nothing to press.", timerTaskCount)
+                    : "Timer task now: " + serverTaskId + ". Move a stick or press Stop to take over.");
+        else if (!activePromptId.isEmpty())
             textTask.setText(String.format(Locale.ENGLISH, "Task %d: %s",
                     activePromptNumber, activePromptLabel));
         else if (promptBank.isEmpty())
@@ -681,6 +855,8 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         final ProbeFlightRunner.Envelope preset = selectedPreset();
         final boolean sticks = checkSticks.isChecked();
 
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("preset", preset.name).apply();
+
         if (!sticks) {
             startRun(preset, false);
             return;
@@ -689,10 +865,12 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         new AlertDialog.Builder(this)
                 .setTitle("Let the model fly?")
                 .setMessage("Preset " + preset + ".\n\nThe drone must already be flying inside the "
-                        + "envelope. The server will command every move its config allows, and the "
-                        + "model holds until you give it a task with the buttons. The run ends by "
-                        + "itself at " + ProbeFlightRunner.MIN_BATTERY_PERCENT + "% battery. To take "
-                        + "over, move a stick on the controller or press Stop.")
+                        + "envelope. The server will command every move its config allows. "
+                        + (timerTasks
+                                ? "Its timer gives the model the tasks: there is nothing to press. "
+                                : "The model holds until you give it a task with the buttons. ")
+                        + "The run ends by itself at " + ProbeFlightRunner.MIN_BATTERY_PERCENT
+                        + "% battery. To take over, move a stick on the controller or press Stop.")
                 .setPositiveButton("Start", (dialog, which) -> startRun(preset, true))
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -710,8 +888,11 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
             activePromptId = "";
             activePromptLabel = "";
             activePromptNumber = 0;
+            serverTaskId = "";
             showCurrentTask();
 
+            runConfirmed = false;
+            setStatus("Starting: checking the server and the drone ...", false);
             setRunningUi(true);
             appendLog("--- run started (" + preset.name + (sticks ? ", MODEL FLIES" : ", observe") + ") ---");
         }
@@ -839,7 +1020,23 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
 
     @Override
     public void onStep(String line) {
-        runOnUiThread(() -> appendLog(line));
+        runOnUiThread(() -> {
+            appendLog(line);
+            if (!runConfirmed) {
+                // The first frame has gone round: the server, the preset and the drone all checked out.
+                runConfirmed = true;
+                if (timerTasks)
+                    setStatus(checkSticks.isChecked()
+                            ? "RUN ON: the model is flying the server's timed script by itself. "
+                                    + "Move a stick or press Stop to take over."
+                            : "RUN ON (observe: nothing reaches the drone). The server's timer gives the tasks.",
+                            false);
+                else
+                    setStatus(checkSticks.isChecked()
+                            ? "RUN ON: the model is flying. Give it its tasks with the buttons below."
+                            : "RUN ON (observe: nothing reaches the drone). The task buttons are below.", false);
+            }
+        });
     }
 
     @Override
@@ -847,13 +1044,29 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         runOnUiThread(() -> {
             appendLog("--- " + summary + (error != null ? " " + error : "") + " ---");
             setRunningUi(false);
+
+            // Keep the reason on screen: the log scrolls, and a run that never started looks like nothing happened.
+            if (error != null)
+                setStatus((runConfirmed ? "RUN STOPPED: " : "RUN DID NOT START: ") + error, true);
+            else
+                setStatus("Run ended: " + summary, summary.startsWith("BATTERY"));
         });
     }
 
     @Override
-    public void onPrompts(List<FlightServerClient.Prompt> prompts, String idlePrompt) {
-        final List<FlightServerClient.Prompt> copy = new ArrayList<>(prompts);
-        runOnUiThread(() -> showPrompts(copy, idlePrompt));
+    public void onTasks(FlightServerClient.Health health) {
+        runOnUiThread(() -> showPrompts(health));
+    }
+
+    @Override
+    public void onServerTask(String taskId) {
+        runOnUiThread(() -> {
+            serverTaskId = taskId;
+            if (timerTasks) {
+                showCurrentTask();
+                appendLog(">> timer task: " + taskId);
+            }
+        });
     }
 
     @Override

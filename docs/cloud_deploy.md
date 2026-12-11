@@ -1,0 +1,192 @@
+# Cloud option: the flight server on a rented GPU
+
+11 Dec 2026. For when wolfgang is not available. The same flight server runs on a rented machine with one 24 GB
+GPU, without Docker. The app, the laptop tunnel, the configs and the session folders are the same as with wolfgang.
+
+A hosted model API (OpenRouter and the like) is not an option for the data: it returns the model's words and
+nothing else, so there are no activations to save.
+
+```
+Mini 3 --video--> RC-N1 + phone ("Probe flight" screen)
+                      |  http://<laptop Wi-Fi address>:8765
+                      v
+                  laptop: ssh tunnel (-L 8765)
+                      |  encrypted
+                      v
+                  rented machine: cloud/run_server.sh, listening on 127.0.0.1:8765 only
+```
+
+## What is in `cloud/`
+
+| File | What it does | What it produces |
+| --- | --- | --- |
+| `cloud/setup.sh` | once per rented machine: builds wolfgang's Python environment, downloads the model, loads it | `results/<run_id>-check_env/` (`check_env.json`, `env.lock`): the record of the machine |
+| `cloud/run_server.sh` | starts the flight server; same arguments as `docker/run_server.sh` | `flights/<session>/` as on wolfgang, plus a `machine` block in `session.json` |
+| `cloud/run.sh` | runs any other repo script in that environment | whatever the script produces |
+| `cloud/pack_sessions.sh` | packs the sessions and `results/` into one file to copy off | `/workspace/dlp-cloud-<time>.tgz` and its SHA-256 |
+| `cloud/requirements.txt` | the package versions wolfgang's Docker image had for every flight so far | |
+| `scripts/24_machine_match.py` | replays recorded frames and compares the activations with the stored ones | `results/<run_id>-machine_match/` (`machine_match.csv`, `machine_match.json`) |
+
+## What to rent
+
+Vast.ai is assumed below; any provider that gives a root SSH login on Ubuntu works the same way.
+
+| Setting | Choose |
+| --- | --- |
+| GPU | one RTX 4090 or RTX 3090 (24 GB). An A5000, A6000, L4 or A10 also works. **Not the RTX 50 series**: the torch build wolfgang used does not run on it, and `setup.sh` stops if it sees one |
+| Disk | 60 GB |
+| Image | any Ubuntu image with SSH access; Vast's own PyTorch or CUDA template is fine. The setup builds its own environment, so what the image has installed does not matter |
+| Launch mode | SSH. Take a machine that offers a direct connection if one is listed |
+| Where | as close as you can get: Australia or New Zealand, then Asia, then the US west coast. Distance is delay on every frame |
+| Price | on 1 Dec 2026 a 24 GB RTX 4090 on Vast.ai was roughly US$0.24 to $0.53 an hour |
+
+## Deploy (once per rented machine, about 15 minutes)
+
+Before renting: the `cloud/` folder has to be on GitHub, because the machine clones the repo from there. Commit
+and push first.
+
+1. **A key on the laptop** (once). PowerShell, one line at a time:
+   ```
+   ssh-keygen -t ed25519
+   type $env:USERPROFILE\.ssh\id_ed25519.pub
+   ```
+   Press Enter at each question of the first command. If it says the file already exists, answer `n`: you have a
+   key. Copy the one line the second command prints into your Vast account's SSH keys page, before renting.
+2. **Rent** the machine with the settings above. Its SSH button shows a line like `ssh -p 20544 root@142.214.185.187`.
+   The two things to note are the port (`20544`) and the address (`142.214.185.187`). They are written
+   `<port>` and `<address>` below.
+3. **Log in** from the laptop (window 1):
+   ```
+   ssh -p <port> root@<address>
+   ```
+   Vast puts you inside tmux, so what you start keeps running if this window closes. On another provider type
+   `tmux new -A -s flight` first.
+4. **Set up**, on the rented machine, one line at a time:
+   ```
+   apt-get update && apt-get install -y git curl python3-pip tmux
+   mkdir -p /workspace && cd /workspace
+   git clone https://github.com/AdamLawsonUC/drone-loc-probing.git
+   cd drone-loc-probing
+   bash cloud/setup.sh
+   ```
+   It prints four steps and ends with `== Setup finished`. The model download (about 17 GB) is most of the time.
+   If it stops, it says why in one line starting `SETUP STOPPED`. It is safe to run again.
+
+What step 4 leaves behind: `/workspace/dlp-venv` (the environment), `/workspace/hf` (the model),
+`results/<run_id>-check_env/`.
+
+## Test (about 20 minutes; all of it at a desk, none of it flying)
+
+Do tests 1 to 3 again from the place you will fly, on the network you will use there. A network that blocks the
+tunnel is the most likely thing to go wrong, and it is better found before the drone is in the air.
+
+**Test 1. The path, no model.** On the rented machine:
+```
+bash cloud/run_server.sh --dry-run
+```
+Laptop, window 2 (the tunnel; it prints nothing and stays open):
+```
+ssh -o ServerAliveInterval=15 -N -g -L 8765:127.0.0.1:8765 -p <port> root@<address>
+```
+Laptop, window 3:
+```
+curl.exe -s http://localhost:8765/health
+```
+Pass: a line of JSON containing `"status":"ok"`.
+
+**Test 2. The phone reaches it.** App address `http://<laptop Wi-Fi IPv4>:8765` (`ipconfig` on the laptop shows the
+IPv4 address), Test connection. Pass: `OK. Policy dry-run`, and a round trip time. Write the round trip down.
+
+**Test 3. The model, on the bench.** Rented machine: `Ctrl+C`, then
+```
+bash cloud/run_server.sh --model qwen2.5-vl-7b --config configs/flight_low_schedule.yaml --save-frames --save-activations --session <date>_bench_cloud01
+```
+Wait for the line `envelope 2 to 20 m` (the model takes a minute or two to load). Then, with the drone switched on
+and sitting on the table:
+- app preset **Outdoor, low**, Test connection. Pass: `Connected. The server gives the tasks itself, on a timer
+  (12 in its script).`
+- "Model flies" **OFF**, Start, leave it 60 seconds, Stop. Pass: one line a second like
+  `#12 [alt_mid] alt 0.0 m  climb  rtt 640 ms`, and `>> timer task: ...` lines when the task changes.
+- The `rtt` numbers should be under 1000 ms on nearly every line, because the model is asked for one move a
+  second. If they are not, rent a closer machine. Write down the typical value.
+
+**Test 4. Does this GPU give the same activations as wolfgang?** Stop the server first (`Ctrl+C`): two copies of
+the model do not fit on the card. Laptop, window 3:
+```
+scp -P <port> C:\Dev\machine_ref_1206.tgz root@<address>:/workspace/
+```
+(`machine_ref_1206.tgz` is 32 frames of `1206_oval_model01` with the activations wolfgang recorded for them, 13 MB,
+cut from the backup archive.) Rented machine:
+```
+mkdir -p /workspace/ref && tar -xzf /workspace/machine_ref_1206.tgz -C /workspace/ref
+bash cloud/run.sh scripts/24_machine_match.py --ref /workspace/ref/flights/1206_oval_model01 --model qwen2.5-vl-7b
+```
+It prints one line per readout and ends with `within the limit ... YES` or `NO`, and writes
+`results/<run_id>-machine_match/`. Two different GPU models never agree to the last digit, so the test is how
+large the difference is next to the differences between frames (the `ratio`; the script's header explains it).
+`NO` does not mean the machine is unusable. It means the old and new sessions should not go into one probe as
+they are; the fix is to replay the old sessions' stored frames on the new machine, so every activation comes from
+one GPU. Send the `machine_match.json` either way.
+
+**Test 5. Getting the data off.** Rented machine:
+```
+bash cloud/pack_sessions.sh
+```
+It prints the file name, its SHA-256 and the two laptop commands (`scp`, then `Get-FileHash`). Pass: the hash on
+the laptop equals the one printed on the machine (capital letters or small does not matter).
+
+## A flight day
+
+1. Rent, log in, set up (15 minutes), or restart a machine you kept stopped (below).
+2. Rented machine: `bash cloud/run_server.sh --model qwen2.5-vl-7b --config configs/flight_low_schedule.yaml --save-frames --save-activations --session <date>_<site>_low01`
+3. Laptop: the tunnel line from Test 1. Phone: Test connection.
+4. Fly (`docs/data_collection_protocol.md`, section 13).
+5. Rented machine: `Ctrl+C`, then `bash cloud/pack_sessions.sh`. Laptop: `scp`, `Get-FileHash`, compare.
+6. Only after the hashes match: destroy the machine.
+
+## What is different from wolfgang
+
+| | wolfgang | rented machine |
+| --- | --- | --- |
+| Start the server | `docker/run_server.sh ...` | `bash cloud/run_server.sh ...` (same arguments) |
+| Run another script | `docker/run.sh scripts/...` | `bash cloud/run.sh scripts/...` |
+| Tunnel | `ssh ... adaml@wolfgang.ise.canberra.edu.au` | `ssh ... -p <port> root@<address>` |
+| The model | already on disk | downloaded on every new machine, about 10 minutes |
+| Flight data | stays on the server | **gone when the machine is destroyed**: copy it off the same day |
+| Who can reach the server | anyone on the university network | nobody: it listens on the machine's own loopback address, and the tunnel is the only way in |
+| GPU | A100 | whatever was rented; recorded in `session.json` |
+| Cost | none | by the hour while it exists, a little even when stopped |
+
+Keeping a machine between flight days: stopping it (not destroying it) keeps the disk, so the environment, the
+model and the data survive, for a small storage charge. The catch is that someone else may be renting that GPU
+when you want it back. So copy the data off before stopping as well.
+
+If the university Wi-Fi blocks the tunnel: put the laptop on the phone's hotspot instead. The phone then reaches
+the laptop at the laptop's address on the hotspot (`ipconfig` again), and Windows may ask once whether to allow
+`ssh` through its firewall on the new network: allow it.
+
+## What has and has not been tested (11 Dec 2026)
+
+Tested, in software, on a machine without a GPU:
+- `cloud/setup.sh` in its dry-run mode (`DLP_NO_GPU=1`): it builds the environment, and every pinned version
+  installs and matches wolfgang's
+- the server started by `cloud/run_server.sh` in that environment, answering `/health` and `/act` on 127.0.0.1
+  and refusing a connection on the machine's other address
+- `cloud/pack_sessions.sh`; `cloud/run.sh`
+- the smoke tests (`tests/smoke_low.py`, `smoke_prompts.py`, `smoke_phase1.py`, `smoke_machine_match.py`) inside
+  that environment
+- `scripts/24_machine_match.py` reading the real `machine_ref_1206.tgz`, with a stand-in for the model
+
+Not tested, because it needs a GPU, the PyTorch download site or Hugging Face, none of which could be reached
+from where this was written:
+- the torch install, the model download and the model load in `cloud/setup.sh` (steps 2 to 4 on a real machine).
+  The script checks the torch version and the GPU itself and stops with a reason if either is wrong
+- how close a rented GPU's activations are to the A100's (Test 4 answers that)
+- the delay from the flying site to a rented machine (Tests 2 and 3 answer that)
+- Vast.ai itself: the steps above follow its documentation, not a run
+
+## For the paper
+
+Keep, from every rented machine: `results/<run_id>-check_env/`, `results/<run_id>-machine_match/`, and the
+sessions' `session.json` (its `machine` block names the GPU, the driver, the library versions and the model
+snapshot). `cloud/pack_sessions.sh` packs all three.

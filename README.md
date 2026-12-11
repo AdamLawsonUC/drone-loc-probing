@@ -15,8 +15,10 @@ activations/    <model>/<split>/layer_XX_<position>.npy                         
 results/        <run_id>/ ... every script writes here, never elsewhere
 figures/        one file per paper figure
 docker/         Dockerfile and run scripts for the A100
+cloud/          the same server on a rented GPU, no Docker: setup.sh, run_server.sh, run.sh, pack_sessions.sh
 android/        the "Probe flight" screen for the DJI MSDK app, as source files and one patch
-docs/           hardware_bringup.md: the test order from server check to outdoor flight
+docs/           hardware_bringup.md: the test order from server check to outdoor flight;
+                data_collection_protocol.md: how a data flight is flown; cloud_deploy.md: deploy and test on a rented GPU
 ```
 
 ## Phase 0 quick start (laptop or A100, no Docker)
@@ -70,6 +72,15 @@ docker/run_server.sh --model qwen2.5-vl-7b          # real
 
 The container mounts the repo at `/work` and the Hugging Face cache at `/hf`, so code edits and downloaded
 weights never require a rebuild.
+
+Low flights (11 Dec 2026) use `configs/flight_low_schedule.yaml`: 2 to 20 m, an area 20 m across, and the standard
+pass on a timer with no buttons (`policy.pilot_prompts: false`); `python tests/smoke_low.py` checks it.
+
+Without wolfgang, the server runs on a rented 24 GB GPU with the same package versions and no Docker:
+`bash cloud/setup.sh` once, then `bash cloud/run_server.sh` with the same arguments as `docker/run_server.sh`.
+Deploy and test steps are in `docs/cloud_deploy.md`. `scripts/24_machine_match.py` replays recorded frames on the
+new machine and compares the activations with the stored ones; `python tests/smoke_machine_match.py` checks the
+script itself. Every session's `session.json` now records the machine, GPU, library versions and model snapshot.
 
 ## Probes (after flights)
 

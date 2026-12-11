@@ -42,9 +42,13 @@ If the patch does not apply (a fork that has moved on), do it by hand:
   to the remote controller; so does moving a stick.
 - "Model flies" is off by default. Off is a bench test or an observe flight: the loop runs, the server logs,
   nothing reaches the aircraft.
-- Presets: Indoor (0.5 to 2.5 m), Outdoor on open ground (15 to 45 m, fence up to 40 m) and Outdoor at a site with
-  obstacles (15 to 65 m, for a server started with `--floor-m`). The server's envelope must sit inside the chosen
-  preset or the run refuses to start; the server's tighter numbers are then the ones used.
+- Presets: Indoor (0.5 to 2.5 m), Outdoor low (2 to 20 m, fence up to 10 m, moves of at most 0.5 m/s up or down
+  and 1 m/s over the ground; added 11 Dec 2026), Outdoor on open ground (15 to 45 m, fence up to 40 m) and Outdoor
+  at a site with obstacles (15 to 65 m, for a server started with `--floor-m`). The server's envelope must sit
+  inside the chosen preset or the run refuses to start; the server's tighter numbers are then the ones used.
+- Fixed-script servers (11 Dec 2026): when `/health` says `pilot_prompts: false` the screen shows no task buttons
+  and no typed-task box. The task line shows the task the server's timer has given the model, from the `task_id`
+  in each reply. The server ignores any task an older build of the app might send.
 - Tasks (28 Nov 2026): while a run is on, the setup fields make way for one button per prompt in the server's bank
   (`prompts` in the config, sent in `/health`) and a box for typed tasks. A press gives the model that task until
   the next press; the task's id, number and time go out with every frame. Holding a button shows its wording.
@@ -61,5 +65,6 @@ If the patch does not apply (a fork that has moved on), do it by hand:
 Status: type-checked against stub versions of the Android and DJI APIs and exercised against the real server
 with the same request format; first Android Studio build on 14 Nov 2026 found the manifest merge conflict fixed above. See
 `docs/hardware_bringup.md` for the test order. The 28 Nov changes (task buttons, battery rule, presets, height-limit
-line) are type-checked the same way and have not yet been built or run on a phone:
-`docs/data_collection_protocol.md` section 3 is their bench test.
+line) are type-checked the same way; the task buttons were first seen working on a phone on 8 Dec 2026. The
+11 Dec changes (the Outdoor low preset, the screen for fixed-script servers, build label "v4 low + timer") are
+type-checked only and have not been built or run on a phone.

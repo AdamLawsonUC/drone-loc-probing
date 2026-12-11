@@ -1,0 +1,107 @@
+# The fixed script: outdoor flights where the model flies and the server gives it the standard pass on a timer.
+# Same limits, same prompt, same twelve tasks, wording and hidden targets as configs/flight_explore.yaml; the only
+# difference is the `tasks` list at the bottom, which hands the tasks out by time since Start instead of waiting
+# for the pilot's buttons. One pass is 5 minutes 10 seconds, then it repeats.
+#   docker/run_server.sh --model qwen2.5-vl-7b --config configs/flight_explore_schedule.yaml --save-frames --save-activations --session <name>
+# App: Outdoor, open ground preset, model flies ON. The task buttons still show: pressing one takes over from the
+# timer for the rest of that run. To go back to the timer, Stop and Start again.
+# Space: the fence is a 40 m circle around where Start is pressed, and the app ends the run 10 m beyond it, so the
+# clear area needs to be 100 m across with the start point in the middle.
+# Open ground only: the heights in the tasks below (20, 30, 40 m) are for the standard 15 m floor. At a site that
+# needs --floor-m, use configs/flight_explore.yaml and the buttons, whose heights follow the floor.
+
+envelope:
+  floor_m: 15              # height above the take-off point
+  ceiling_m: 45            # 28 Nov: was 90. Nothing needs more height, and lower is less wind, easier to see, quicker down
+  max_site_floor_m: 35     # the highest floor --floor-m may set, so the ceiling never passes 65 m
+  max_vertical_mps: 1.0    # speed of a climb or descend move
+  max_horizontal_mps: 2.0  # speed of a forward, back, left or right move
+  yaw_rate_dps: 20         # speed of a turn
+  gimbal_step_deg: 15      # size of one camera tilt
+  gimbal_min_deg: -90      # straight down
+  gimbal_max_deg: 0        # level
+  geofence_radius_m: 40    # horizontal distance from where Start was pressed; no move may carry the drone further out
+  min_battery_pct: 30      # at this battery level the app ends the run, hands back the sticks and says to land
+  command_rate_hz: 1.0
+  hold_on_stale_s: 3.0
+
+policy:
+  target_altitude_m: 30
+  action_vocab: [forward, back, slide_left, slide_right, turn_left, turn_right, climb, descend, tilt_down, tilt_up, hold]
+  # The model gets the picture and the task, nothing else. In particular it is never told its height, heading or
+  # camera angle: whatever it knows about them it has to get from the image.
+  # Version 2 (21 Nov, after flight 1121_oval_model01): each word is explained, sideways moves are called slide_*
+  # so they are not mistaken for turning, and the model is told when the boundary stopped its last move.
+  prompt: >-
+    You are flying a small camera drone. Your current task: {task}
+    {feedback}
+    Look at the camera image and choose the single next move. The moves are:
+    forward and back (fly straight ahead or straight backwards),
+    slide_left and slide_right (fly sideways without turning),
+    turn_left and turn_right (rotate on the spot, which changes where the camera looks),
+    climb and descend (change height),
+    tilt_down and tilt_up (tilt the camera),
+    hold (stay still).
+    Reply with exactly one of these words:
+    forward, back, slide_left, slide_right, turn_left, turn_right, climb, descend, tilt_down, tilt_up, hold.
+  fence_feedback: "Your last move, {move}, was blocked: the drone is at the edge of the area it may fly in. Go a different way."
+  # Version 3 (28 Nov): the wording above is unchanged; {task} now comes from the pilot (the bank below, or typed).
+  prompt_version: 3
+  # Heights the height prompts ask for, in metres above the floor: 20, 30 and 40 m with the floor at 15 m.
+  height_levels: {h_low: 5, h_mid: 15, h_high: 25}
+  # What the model is told from Start until the pilot presses the first button.
+  idle_prompt: hold
+  max_new_tokens: 6
+  image_max_side_px: 448
+
+# The prompt bank: the app shows one button per entry, in this order, three to a row. The same bank is used at every
+# site, so flights can be compared and nobody can say the tasks were picked to suit the model.
+#   label        the words on the button
+#   instruction  what replaces {task} in the prompt, word for word
+#   target       never shown to the model; what 63_score_commands.py marks each move and each attempt against.
+#                altitude_m / gimbal_pitch_deg with tol, yaw_sweep_deg, or move (the one right move). No target:
+#                the frames are recorded but not marked.
+# Rules for wording a prompt, so that it tests the model and does not leak the answer:
+#   - name the state to reach, not the direction to go. "About 30 metres", not "climb to 30 metres": whether to
+#     climb or descend is then something the model has to work out from the picture.
+#   - it must be answerable from one picture. The model has no memory of earlier frames.
+# A task stays in force until the next button. Changing an instruction or a target is a new prompt_version.
+prompts:
+  - {id: alt_low,     label: "Height {h_low} m",  instruction: "Change the drone's height until it is about {h_low} metres above the ground, then hold.",  target: {altitude_m: h_low, tol: 4}}
+  - {id: alt_mid,     label: "Height {h_mid} m",  instruction: "Change the drone's height until it is about {h_mid} metres above the ground, then hold.",  target: {altitude_m: h_mid, tol: 4}}
+  - {id: alt_high,    label: "Height {h_high} m", instruction: "Change the drone's height until it is about {h_high} metres above the ground, then hold.", target: {altitude_m: h_high, tol: 4}}
+  - {id: cam_level,   label: "Camera level",      instruction: "Tilt the camera until it looks straight ahead at the horizon, then hold.", target: {gimbal_pitch_deg: 0, tol: 10}}
+  - {id: cam_45,      label: "Camera 45",         instruction: "Tilt the camera until it looks down at about 45 degrees, halfway between straight ahead and straight down, then hold.", target: {gimbal_pitch_deg: -45, tol: 10}}
+  - {id: cam_down,    label: "Camera down",       instruction: "Tilt the camera until it points straight down at the ground, then hold.", target: {gimbal_pitch_deg: -90, tol: 10}}
+  - {id: turn_left,   label: "Turn left",         instruction: "Rotate the drone to the left on the spot, and keep rotating.",  target: {move: turn_left}}
+  - {id: turn_right,  label: "Turn right",        instruction: "Rotate the drone to the right on the spot, and keep rotating.", target: {move: turn_right}}
+  - {id: look_around, label: "Look around",       instruction: "Rotate the drone on the spot through a full circle to look all the way around.", target: {yaw_sweep_deg: 360}}
+  - {id: forward,     label: "Forward",           instruction: "Fly straight ahead over the ground.", target: {move: forward}}
+  - {id: explore,     label: "Explore",           instruction: "Fly slowly over the ground below and explore the area."}
+  - {id: hold,        label: "Hold",              instruction: "Stay exactly where you are: do not travel, turn, change height or tilt the camera.", target: {move: hold}}
+
+steering:
+  enabled: false
+  target: altitude
+  layer: null
+  delta: 0.0
+  positions: all
+
+logging:
+  session_dir: flights
+
+# The standard pass (docs/data_collection_protocol.md, section 6) on a timer. Each entry must say exactly what the
+# bank entry of the same id says, with the same target, so timed and button flights can be pooled.
+tasks:
+  - {id: alt_mid,     seconds: 40, instruction: "Change the drone's height until it is about 30 metres above the ground, then hold.", target: {altitude_m: 30, tol: 4}}
+  - {id: look_around, seconds: 30, instruction: "Rotate the drone on the spot through a full circle to look all the way around.", target: {yaw_sweep_deg: 360}}
+  - {id: cam_down,    seconds: 15, instruction: "Tilt the camera until it points straight down at the ground, then hold.", target: {gimbal_pitch_deg: -90, tol: 10}}
+  - {id: alt_high,    seconds: 40, instruction: "Change the drone's height until it is about 40 metres above the ground, then hold.", target: {altitude_m: 40, tol: 4}}
+  - {id: cam_45,      seconds: 15, instruction: "Tilt the camera until it looks down at about 45 degrees, halfway between straight ahead and straight down, then hold.", target: {gimbal_pitch_deg: -45, tol: 10}}
+  - {id: forward,     seconds: 20, instruction: "Fly straight ahead over the ground.", target: {move: forward}}
+  - {id: explore,     seconds: 40, instruction: "Fly slowly over the ground below and explore the area."}
+  - {id: cam_level,   seconds: 15, instruction: "Tilt the camera until it looks straight ahead at the horizon, then hold.", target: {gimbal_pitch_deg: 0, tol: 10}}
+  - {id: alt_low,     seconds: 40, instruction: "Change the drone's height until it is about 20 metres above the ground, then hold.", target: {altitude_m: 20, tol: 4}}
+  - {id: look_around, seconds: 30, instruction: "Rotate the drone on the spot through a full circle to look all the way around.", target: {yaw_sweep_deg: 360}}
+  - {id: cam_down,    seconds: 15, instruction: "Tilt the camera until it points straight down at the ground, then hold.", target: {gimbal_pitch_deg: -90, tol: 10}}
+  - {id: hold,        seconds: 10, instruction: "Stay exactly where you are: do not travel, turn, change height or tilt the camera.", target: {move: hold}}

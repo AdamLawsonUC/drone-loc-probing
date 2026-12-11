@@ -123,6 +123,63 @@ def find_decoder_layers(model):
     return max(candidates, key=lambda t: len(t[1]))
 
 
+def hf_commit(hf_id: str) -> str | None:
+    """Commit of the Hugging Face snapshot a model loads from, read from the local cache. None if not cached."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        p = try_to_load_from_cache(hf_id, "config.json")
+        if isinstance(p, str):
+            parts = Path(p).parts
+            return parts[parts.index("snapshots") + 1]
+    except Exception:
+        pass
+    return None
+
+
+def machine_info(model_key: str | None = None) -> dict:
+    """Where the numbers were computed: host, GPU, driver, library versions and the model snapshot.
+
+    Written into flights/<session>/session.json by the flight server, so that sessions recorded on different
+    machines (wolfgang, a rented GPU) can be told apart and the paper can state what ran where."""
+    import platform
+    import socket
+    from importlib import metadata
+
+    info: dict = {"host": socket.gethostname(), "platform": platform.platform(), "python": platform.python_version()}
+    packages = {}
+    for name in ("torch", "torchvision", "transformers", "tokenizers", "accelerate", "safetensors", "numpy", "pillow"):
+        try:
+            packages[name] = metadata.version(name)
+        except Exception:
+            packages[name] = None
+    info["packages"] = packages
+    gpu: dict = {"cuda": False}
+    try:
+        import torch
+        gpu["cuda"] = bool(torch.cuda.is_available())
+        if gpu["cuda"]:
+            gpu["name"] = torch.cuda.get_device_name(0)
+            gpu["memory_gb"] = round(torch.cuda.get_device_properties(0).total_memory / 2**30, 1)
+            gpu["cuda_build"] = torch.version.cuda
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+                                      stderr=subprocess.DEVNULL)
+        gpu["driver"] = out.decode().strip().splitlines()[0]
+    except Exception:
+        gpu["driver"] = None
+    info["gpu"] = gpu
+    if model_key:
+        try:
+            entry = model_entry(model_key)
+            info["model"] = {"key": model_key, "hf_id": entry.get("hf_id"), "dtype": entry.get("dtype"),
+                             "hf_commit": hf_commit(str(entry.get("hf_id")))}
+        except KeyError:
+            pass                                      # dry-run, pattern and baro are not models
+    return info
+
+
 def dump_json(path: Path, obj) -> None:
     path.write_text(json.dumps(obj, indent=2, default=str))
 

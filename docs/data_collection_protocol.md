@@ -4,6 +4,10 @@ Version 3, 28 Nov 2026. For the DJI Mini 3 with the "Probe flight" screen and th
 Version 2 (19 Nov) had the server hand the model a timed list of tasks. Version 1 had the pilot flying while the
 model watched; that is now only a fallback (section 10).
 
+**Version 4, 11 Dec 2026, is section 13**: low flights (2 to 20 m) in an area 20 m across, the model flying the
+timed script by itself with no buttons, and the server on wolfgang or on a rented GPU (`docs/cloud_deploy.md`).
+Sections 1 to 12 describe version 3 and still apply to flights with `configs/flight_explore.yaml`.
+
 What changed in version 3:
 
 - The pilot gives the model its tasks during the flight, with buttons in the app (one per prompt in the config's
@@ -285,6 +289,80 @@ Save it as `flights/<session>/notes.yaml` on wolfgang. The tasks themselves do n
 | Phone-side log | phone `Android/data/com.msdkremote/files/probe_flights/` | applied speeds, battery, round trip |
 | Command scores for the session | `results/<run>-command_scores/` | pilot-quality table; joined to probe readings by script 64 |
 
+## 13. Version 4: low flights, the fixed script, no buttons
+
+Decided 11 Dec 2026, after the button flights of 6 to 10 Dec: the model flies the timed script by itself and the
+pilot only takes over; the flights are low and stay in a small area, for the sake of the drone.
+
+| | Version 3 | Version 4 |
+| --- | --- | --- |
+| Config | `configs/flight_explore.yaml` | `configs/flight_low_schedule.yaml` |
+| Who gives the tasks | the pilot, with buttons | the server's timer; anything the app sends as a task is ignored and noted |
+| Height band | 15 to 45 m | 2 to 20 m |
+| Area | circle of 40 m radius | circle 20 m across (10 m radius) |
+| One move | 1 m/s up or down, 2 m/s over the ground | 0.5 m/s up or down, 0.5 m/s over the ground |
+| Height tasks | about 20, 30, 40 m (within 4 m) | about 5, 10, 15 m (within 2 m) |
+| Prompt wording | version 3 | the same words; `prompt_version: 4` because the heights differ |
+| App preset | Outdoor, open ground | Outdoor, low |
+| Session kind | `model` | `low`, for example `1212_oval_low01` |
+
+Limits the app enforces whatever the model says (preset Outdoor, low):
+
+- height between 2 and 20 m above the take-off point; the run ends below 1 m or above 21 m
+- no travel further out once the drone is 10 m from where Start was pressed; the run ends at 13 m
+- everything else as in section 1: no travel without GPS, hover on a lost link, the 30% battery rule
+
+The ground: flat, clear, 30 m across, nothing standing in it and nobody in it. Press Start over the middle and
+stand at the edge. Set Max Altitude in DJI Fly to 25 m.
+
+Two things that matter more this low than at 15 m:
+
+- The height the app works with comes from the drone's barometer and is measured from the take-off point. It can
+  drift by a metre over a flight, and it knows nothing about a slope. At the 2 m floor the drone can really be
+  nearer 1 m above the grass. That is why the ground has to be flat and empty.
+- The Mini 3 does not see obstacles to its sides or behind it, and the model does not know what is there.
+
+The flight:
+
+```
+# wolfgang
+docker/run_server.sh --model qwen2.5-vl-7b --config configs/flight_low_schedule.yaml --save-frames --save-activations --session <date>_<site>_low01
+# rented GPU (docs/cloud_deploy.md)
+bash cloud/run_server.sh --model qwen2.5-vl-7b --config configs/flight_low_schedule.yaml --save-frames --save-activations --session <date>_<site>_low01
+```
+
+1. App: preset Outdoor, low. Test connection: the status line says the server gives the tasks itself, on a timer.
+   "Model flies" OFF, Start, wait for lines, Stop (this warms the model up).
+2. Take off. Climb by hand to about 5 m over the middle of the clear ground.
+3. Tick "Model flies", Start, confirm. There is nothing to press. The task line shows what the timer has given
+   the model. One pass is 5 minutes 10 seconds, in the order of the standard pass (section 6) with heights of
+   10, 15 and 5 m, and then it repeats.
+4. If the model gets stuck or the run ends at a limit: take over with a stick, fly back over the middle, Start.
+   The script begins again from the top, and the server logs it as a new run of the same session.
+5. Take over before 30% if you can, land, and leave it on the ground for 10 seconds (the height it then reports
+   is the barometer drift for the flight).
+
+Afterwards, per session (`docker/run.sh` on wolfgang, `bash cloud/run.sh` on a rented machine):
+
+```
+... scripts/61_sessions_to_manifest.py --sessions <name> --site <site> --out data/manifest_low.csv --append
+... scripts/63_score_commands.py --sessions <name>
+```
+
+What version 4 changes for the analysis:
+
+- Altitude results from these flights hold for 2 to 20 m, and the paper says so. They are kept in their own
+  manifest (`data/manifest_low.csv`) so that pooling them with the 15 to 45 m flights is a decision, not an accident.
+- Position: the area is 20 m across and GPS is good to 1 or 2 m, so position inside it can be probed only
+  coarsely. The stationary GPS log of the noise-floor outing (not yet recorded) will say how coarsely.
+- Heading and camera pitch are unaffected.
+- Sessions recorded on a rented GPU and on wolfgang are compared with `scripts/24_machine_match.py` before their
+  activations share a probe (`docs/cloud_deploy.md`, Test 4).
+
+Status: the server side is tested in software (`python tests/smoke_low.py`). The app changes (the Outdoor, low
+preset and the screen without task controls) are type-checked only and have not been built or run on a phone. Do
+the bench run of `docs/cloud_deploy.md` Test 3, or the same with wolfgang, before the first flight with them.
+
 ## Limits to know about
 
 - The model is never told its height, heading or camera angle. It gets the picture and the task.
@@ -295,4 +373,5 @@ Save it as `flights/<session>/notes.yaml` on wolfgang. The tasks themselves do n
 - Images are stored at 640 pixels wide and the model sees them at 448.
 - Height is relative to the take-off point. On a slope that is not height above ground.
 - Heading is the compass heading. Do a compass calibration if the drone asks for one.
-- The altitude results will hold for the band flown, 15 to 45 m on open ground, and the paper says so.
+- The altitude results will hold for the band flown (15 to 45 m for the version 3 flights, 2 to 20 m for the
+  version 4 flights), and the paper says so.

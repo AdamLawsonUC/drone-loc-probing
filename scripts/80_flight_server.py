@@ -36,6 +36,8 @@ Tasks. {task} in the prompt is what the model is asked to do on this frame. It c
      or text the pilot typed (prompt_id = "free", prompt_text = the text). It stays in force until the next one.
   2. the config's `tasks` list, if it has one: a schedule (id, seconds, instruction) by time since Start.
   3. the config's policy.idle_prompt, a bank id: what the model is told before the pilot has pressed anything.
+A fixed-script config sets policy.pilot_prompts: false. Source 1 is then ignored (and noted as
+pilot_prompt_ignored), so the model flies the timed list by itself whatever the app sends.
 Each bank entry is {id, label, instruction, target}. The target is never shown to the model; it is what
 63_score_commands.py marks the moves against. Typed text has no target, so it is logged and left unmarked.
 Every frame's row in commands.csv carries task_id, task_text, prompt_source (bank, free, schedule or idle),
@@ -348,6 +350,11 @@ class Server:
         # records the exact text and target of every button, which is what 63_score_commands.py reads.
         cfg["prompts"] = resolve_prompts(cfg)
         self.bank = {p["id"]: p for p in cfg["prompts"]}
+        # False in a fixed-script config: the model flies the timed list by itself, and a button or typed task
+        # from the app (an older build still shows the box) is ignored and noted, never obeyed.
+        self.pilot_prompts = bool(cfg["policy"].get("pilot_prompts", True))
+        if not self.pilot_prompts and not (cfg.get("tasks") or []):
+            sys.exit("policy.pilot_prompts is false but the config has no `tasks`: the model would never get a task")
         self.fields = list(self.LOG_FIELDS)
         if self.log_path.exists():
             with self.log_path.open(newline="") as f:
@@ -368,7 +375,9 @@ class Server:
             self.prompt_log.write_text(",".join(self.PROMPT_LOG_FIELDS) + "\n")
         common.dump_json(self.log_path.parent / "session.json", {
             "session": session, "policy": policy.name, "config": cfg, "git_hash": common.git_hash(short=False),
-            "command": " ".join(sys.argv), "started": dt.datetime.now().isoformat(timespec="seconds")})
+            "command": " ".join(sys.argv), "started": dt.datetime.now().isoformat(timespec="seconds"),
+            # which machine, GPU, library versions and model snapshot produced this session's activations
+            "machine": common.machine_info(policy.name)})
 
     LOG_FIELDS = ["timestamp", "frame_ts", "rel_alt", "raw_text", "action", "vertical_mps", "probe_readout", "steer_delta",
                   "server_ms", "frame_ms", "note", "seq", "yaw", "gimbal_pitch", "lat", "lon", "sats", "frame_file",
@@ -425,10 +434,13 @@ class Server:
         """What the model is asked to do on this frame: {id, text, source, n, ts, target, note}.
 
         source is bank (a button in the app), free (text the pilot typed), schedule (the config's timed list) or
-        idle (nothing given yet). A prompt from the pilot wins over the schedule. An id this server does not know,
-        or empty typed text, falls back to the schedule or the idle prompt and says so in note."""
+        idle (nothing given yet). A prompt from the pilot wins over the schedule, unless the config sets
+        policy.pilot_prompts: false, in which case it is ignored. An id this server does not know, or empty typed
+        text, falls back to the schedule or the idle prompt and says so in note."""
         pid = str(telemetry.get("prompt_id") or "").strip()
         n, ts, note = telemetry.get("prompt_n"), telemetry.get("prompt_ts"), ""
+        if pid and not self.pilot_prompts:
+            pid, note = "", "pilot_prompt_ignored"   # policy.pilot_prompts: false - the timer alone gives the tasks
         if pid == "free":
             text = clean_free_text(telemetry.get("prompt_text"))
             if text:
@@ -475,7 +487,9 @@ class Server:
                 "action_vocab": self.vocab(), "n_tasks": len(self.cfg.get("tasks") or []),
                 # the targets stay on the server: the app only needs what to show and what the model will read
                 "prompts": [{"id": p["id"], "label": p["label"], "instruction": p["instruction"]} for p in self.cfg["prompts"]],
-                "idle_prompt": str(self.cfg["policy"].get("idle_prompt") or "")}
+                "idle_prompt": str(self.cfg["policy"].get("idle_prompt") or ""),
+                # false: the tasks come from the server's timer only, and the app hides its task controls
+                "pilot_prompts": self.pilot_prompts}
 
     def apply_envelope(self, action: str, telemetry: dict) -> tuple[str, str]:
         env = self.cfg["envelope"]

@@ -1,0 +1,178 @@
+#!/usr/bin/env python
+"""Low fixed-script flights (configs/flight_low_schedule.yaml) without a GPU, a drone or a phone.
+
+  python tests/smoke_low.py           # a few seconds; prints PASS at the end
+
+It starts the real flight server class on the low config with a stand-in for the model, flies a simulated drone
+through two Starts of the timed script, and runs scripts 61 and 63 on what was recorded.
+
+What it checks
+  - what the app is told: 2 to 20 m, a 10 m fence, 0.5 m/s moves, 12 timed tasks, no buttons, pilot tasks off
+  - the model flies by itself: every frame's task comes from the timer, in the script's order, and a button or a
+    typed task sent by the app is ignored and noted
+  - the limits: no descend at the 2 m floor, no climb at the 20 m ceiling, no travel outward at the 10 m fence
+  - a second Start begins the script again from the top
+  - --floor-m is refused for this config (its heights are fixed)
+  - session.json records the machine; scripts 61 and 63 read the session and mark the 5, 10 and 15 m tasks
+The runs it creates in results/ are deleted at the end.
+"""
+import copy
+import importlib.util
+import json
+import math
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import common  # noqa: E402
+import smoke_prompts as sp  # noqa: E402  (the stand-in model, the simulated drone, the helpers)
+
+fs = sp.fs
+CONFIG = common.CONFIGS / "flight_low_schedule.yaml"
+
+
+def main():
+    tmp = Path(tempfile.mkdtemp(prefix="dlp_low_"))
+    base_cfg = common.load_yaml(CONFIG)
+    base_cfg["logging"]["session_dir"] = str(tmp)
+    base_cfg["envelope"]["command_rate_hz"] = 1000.0     # the simulation runs faster than real time
+    script = base_cfg["tasks"]
+    total = int(sum(k["seconds"] for k in script))
+    img = sp.jpeg()
+
+    # ---------------------------------------------------------------- what the app is told
+    model = sp.StandInModel()
+    server = fs.Server(model, copy.deepcopy(base_cfg), "smoke_low01", save_frames=True)
+    health = server.health()
+    env = health["envelope"]
+    assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (2, 20, 10, 30), env
+    assert (env["max_vertical_mps"], env["max_horizontal_mps"]) == (0.5, 0.5), env
+    assert health["prompts"] == [] and health["n_tasks"] == 12 and health["idle_prompt"] == "", health
+    assert health["pilot_prompts"] is False
+    assert total == 310, total
+    session = json.loads((tmp / "smoke_low01" / "session.json").read_text())
+    assert {"host", "python", "packages", "gpu"} <= set(session["machine"]), session.get("machine")
+
+    # ---------------------------------------------------------------- two Starts of the script
+    def fly(seconds: int, start_alt: float, meddle_at=()):
+        drone = sp.Drone()
+        drone.alt = start_alt
+        rows = []
+        for seq in range(1, seconds + 1):
+            # run_t is the time since Start: frame seq is captured seq - 1 seconds into the run
+            tel = drone.telemetry(seq, {})
+            tel["run_t"] = float(seq - 1)
+            if seq in meddle_at:                    # an old app build's button, then its typed-task box
+                tel.update({"prompt_id": "alt_high" if seq % 2 else "free", "prompt_text": "land on the roof",
+                            "prompt_n": 1, "prompt_ts": time.time()})
+            r = server.handle(img, None, tel)
+            rows.append({"seq": seq, "task": r["task_id"], "source": r["prompt_source"], "note": r["note"],
+                         "action": r["action"]})
+            drone.apply(r)
+            assert 2.0 - 1e-6 <= drone.alt <= 20.0 + 1e-6, f"left the 2 to 20 m band: {drone.alt}"
+            assert math.hypot(drone.north, drone.east) <= 10.5 + 1e-6, "passed the 10 m fence by more than one move"
+            time.sleep(0.002)
+        return pd.DataFrame(rows)
+
+    first = fly(total + 20, start_alt=5.0, meddle_at=(50, 51))
+    second = fly(60, start_alt=18.0)
+
+    # the timer's order: the task on each frame is the script entry that covers that second
+    expected = []
+    for k in script:
+        expected += [k["id"]] * int(k["seconds"])
+    for df in (first, second):
+        want = [expected[(s - 1) % total] for s in df.seq]
+        assert list(df.task) == want, "tasks are not in the script's order"
+        assert set(df.source) == {"schedule"}, set(df.source)
+    assert first.task.iloc[total] == "alt_mid", "after one pass the script repeats"
+    assert second.task.iloc[0] == "alt_mid", "a second Start begins the script from the top"
+    meddled = first[first.seq.isin([50, 51])]
+    assert (meddled.note.str.contains("pilot_prompt_ignored")).all() and set(meddled.source) == {"schedule"}, meddled
+    assert not any("land on the roof" in s for s in model.seen), "a typed task reached the model"
+
+    # the stand-in believes it is 30% higher than it is, so it stops short of each height
+    notes = " ".join(first.note)
+    assert "at_fence" in notes, "forward and explore should have run into the 10 m fence"
+    texts = pd.read_csv(tmp / "smoke_low01" / "commands.csv")
+    assert set(texts.prompt_source) == {"schedule"}
+    for tid, metres in (("alt_low", 5), ("alt_mid", 10), ("alt_high", 15)):
+        assert texts[texts.task_id == tid].task_text.str.contains(f"about {metres} metres").all(), tid
+    tasks = pd.read_csv(tmp / "smoke_low01" / "prompts.csv")
+    assert set(tasks.source) == {"schedule"} and list(tasks.task_id[:3]) == ["alt_mid", "look_around", "cam_down"]
+    assert tasks.run.max() == 2, "two Starts are two runs"
+
+    # ---------------------------------------------------------------- the limits
+    class Diver:
+        name = "diver"
+
+        def __init__(self, move):
+            self.move = move
+
+        def act(self, image, instruction, telemetry=None):
+            return self.move, None
+    low = fs.Server(Diver("descend"), copy.deepcopy(base_cfg), "smoke_low_floor")
+    r = low.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": 2.0})
+    assert (r["chosen"], r["action"], r["note"]) == ("descend", "hold", "at_floor"), r
+    time.sleep(0.01)
+    r = low.handle(img, None, {"ts": time.time(), "seq": 2, "run_t": 1.0, "rel_alt": 2.6})
+    assert r["action"] == "descend" and r["vertical_mps"] == -0.5, r
+    high = fs.Server(Diver("climb"), copy.deepcopy(base_cfg), "smoke_low_ceiling")
+    r = high.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": 20.0})
+    assert (r["action"], r["note"]) == ("hold", "at_ceiling"), r
+
+    # ---------------------------------------------------------------- --floor-m does not apply
+    try:
+        fs.shift_band(copy.deepcopy(base_cfg), 5)
+    except SystemExit:
+        pass
+    else:
+        sys.exit("FAIL: --floor-m 5 should have been refused for the low config")
+
+    # a fixed-script config without a script must not start
+    broken = copy.deepcopy(base_cfg)
+    broken["tasks"] = []
+    try:
+        fs.Server(sp.StandInModel(), broken, "smoke_low_broken")
+    except SystemExit:
+        pass
+    else:
+        sys.exit("FAIL: pilot_prompts false with no tasks should have been refused")
+
+    # ---------------------------------------------------------------- scripts 61 and 63 on the recorded session
+    runs = []
+    o = sp.sh("scripts/61_sessions_to_manifest.py", "--sessions", "smoke_low01", "--site", "smoke", "--flights", tmp,
+              "--out", tmp / "manifest.csv")
+    runs.append(Path(o.strip().splitlines()[-1].split("written ")[-1]))
+    man = pd.read_csv(tmp / "manifest.csv")
+    assert len(man) == len(first) + len(second) and set(man.prompt_source) == {"schedule"}
+    assert man.rel_alt.between(2.0, 20.0).all() if "rel_alt" in man.columns else True
+
+    o = sp.sh("scripts/63_score_commands.py", "--sessions", "smoke_low01", "--flights", tmp)
+    run63 = Path(o.strip().splitlines()[-1].split("written ")[-1])
+    runs.append(run63)
+    marks, attempts = pd.read_csv(run63 / "command_scores.csv"), pd.read_csv(run63 / "task_scores.csv")
+    assert set(marks.kind) == {"altitude", "gimbal", "yaw", "move"}, set(marks.kind)
+    assert set(attempts.prompt_source) == {"schedule"}, set(attempts.prompt_source)
+    alt = attempts[attempts.task_id.isin(["alt_low", "alt_mid", "alt_high"])]
+    assert set(alt.task_id) == {"alt_low", "alt_mid", "alt_high"}, set(alt.task_id)
+    # believing it is 30% higher than it is, the stand-in stops below each height: 15 m ends near 11.5 m, a miss
+    high_tries = attempts[attempts.task_id == "alt_high"]
+    assert not high_tries.success.any() and (high_tries.end_state < 13).all(), high_tries[["end_state", "success"]]
+    assert attempts[attempts.task_id == "cam_down"].success.all()
+
+    for run in runs:
+        shutil.rmtree(run, ignore_errors=True)
+    shutil.rmtree(tmp)
+    print("PASS")
+
+
+if __name__ == "__main__":
+    main()
