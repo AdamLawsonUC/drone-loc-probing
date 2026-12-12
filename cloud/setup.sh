@@ -4,7 +4,8 @@
 #   DLP_TORCH=cu128 bash cloud/setup.sh    force the newer torch (below) on a card that could run wolfgang's
 #   DLP_NO_GPU=1 bash cloud/setup.sh       dry run on any Linux machine: no torch, no model, tests the rest
 #
-# Any Ubuntu machine with one NVIDIA GPU of 24 GB or more works.
+# Any Ubuntu machine with one NVIDIA GPU of 24 GB or more works, rented with any template: the template's own
+# PyTorch and CUDA libraries are ignored (cloud/clean_env.sh). A plain Ubuntu or CUDA template starts fastest.
 #
 # Which torch gets installed (everything else is the same on every card):
 #   cu121  torch 2.5.1+cu121, what wolfgang had. Chosen on every card it runs on: RTX 3090, RTX 4090, A5000,
@@ -41,6 +42,10 @@ export HF_HOME="${HF_HOME:-$DLP_HOME/hf}"
 
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nSETUP STOPPED: %s\n' "$*" >&2; exit 1; }
+
+# keep the rented image's own Python packages and CUDA libraries out of everything below
+# shellcheck disable=SC1091
+. cloud/clean_env.sh
 
 case "$TORCH_FLAVOUR" in
   auto|cu121|cu128) ;;

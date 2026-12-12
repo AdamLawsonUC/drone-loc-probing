@@ -18,6 +18,8 @@ fi
 [ -x "$DLP_PY" ] || { echo "The Python environment at $DLP_PY is gone: run  bash cloud/setup.sh  again." >&2; exit 1; }
 [ "$#" -gt 0 ] || { echo "Usage: bash cloud/run.sh <script> [arguments]" >&2; exit 1; }
 
+# shellcheck disable=SC1091
+. cloud/clean_env.sh             # the pinned environment only, whatever the rented image brought with it
 export HF_HUB_OFFLINE=1          # use the downloaded weights; never wait on the network
 export PYTHONUNBUFFERED=1
 exec "$DLP_PY" "$@"

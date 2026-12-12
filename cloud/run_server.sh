@@ -28,6 +28,8 @@ if [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ]; then
   sleep 5
 fi
 
+# shellcheck disable=SC1091
+. cloud/clean_env.sh             # the pinned environment only, whatever the rented image brought with it
 export HF_HUB_OFFLINE=1          # use the downloaded weights; never wait on the network at start
 export PYTHONUNBUFFERED=1
 PORT="${PORT:-8765}"

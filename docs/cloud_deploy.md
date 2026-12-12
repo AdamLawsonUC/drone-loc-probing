@@ -34,9 +34,9 @@ Vast.ai is assumed below; any provider that gives a root SSH login on Ubuntu wor
 | Setting | Choose |
 | --- | --- |
 | GPU | first choice: one RTX 4090 or RTX 3090 (24 GB); an A5000, A6000, RTX 6000 Ada, L4, A10, A40 or L40S also works. These run wolfgang's own torch. An RTX 5090 or another Blackwell card works too, but under a newer torch: read "RTX 50 series cards" below before flying data on one |
-| Disk | 60 GB |
-| Image | any Ubuntu image with SSH access; Vast's own PyTorch or CUDA template is fine. The setup builds its own environment, so what the image has installed does not matter |
-| Launch mode | SSH. Take a machine that offers a direct connection if one is listed |
+| Disk | 60 GB with a plain template, 80 GB with a large framework template (PyTorch NGC and the like), because the template takes part of the disk. Set it with the disk slider on the search page, or in the template's settings, BEFORE pressing Rent: it cannot be changed afterwards, and the default is far too small. Check that the instance card reads `0.0/60.0 GB` or more |
+| Image | a plain Ubuntu or NVIDIA CUDA template starts fastest. Any Ubuntu image with SSH works: the setup builds its own environment and the scripts ignore the image's own PyTorch and CUDA libraries |
+| Launch mode | "Interactive shell server, SSH", with the direct connection option ticked. Without it the instance only gets a proxy line (`sshN.vast.ai`), which runs through Vast's own server and adds delay to every frame |
 | Where | as close as you can get: Australia or New Zealand, then Asia, then the US west coast. Distance is delay on every frame |
 | Price | on 1 Dec 2026 a 24 GB RTX 4090 on Vast.ai was roughly US$0.24 to $0.53 an hour |
 
@@ -76,9 +76,11 @@ and push first.
    ```
    Press Enter at each question of the first command. If it says the file already exists, answer `n`: you have a
    key. Copy the one line the second command prints into your Vast account's SSH keys page, before renting.
-2. **Rent** the machine with the settings above. Its SSH button shows a line like `ssh -p 20544 root@142.214.185.187`.
-   The two things to note are the port (`20544`) and the address (`142.214.185.187`). They are written
-   `<port>` and `<address>` below.
+2. **Rent** the machine with the settings above and wait until its card says Running (a first start can take
+   from a few minutes to an hour with a large template; `ssh` answers "Connection refused" until then). Its key
+   button then shows the SSH lines. Use the Direct one, which looks like `ssh -p 20544 root@142.214.185.187`. The
+   two things to note are the port (`20544`) and the address (`142.214.185.187`). They are written `<port>` and
+   `<address>` below. Leave off the `-L 8080:localhost:8080` that Vast adds to the line.
 3. **Log in** from the laptop (window 1):
    ```
    ssh -p <port> root@<address>

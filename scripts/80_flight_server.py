@@ -498,11 +498,16 @@ class Server:
         ts = telemetry.get("ts")
         if ts is not None and (time.time() - float(ts)) > env["hold_on_stale_s"]:
             return "hold", "stale_frame"
+        # The model's moves stop short of the envelope (soft_ceiling_m, soft_floor_m, soft_radius_m, if the config
+        # has them), so that an overshoot, wind or barometer drift does not carry the drone to the hard limits,
+        # where the app ends the run. Without the soft keys the hard limits are used, as before.
+        top = min(env["ceiling_m"], env.get("soft_ceiling_m", env["ceiling_m"]))
+        bottom = max(env["floor_m"], env.get("soft_floor_m", env["floor_m"]))
         if alt is not None:
-            if action == "climb" and alt >= env["ceiling_m"]:
-                action, note = "hold", "at_ceiling"
-            elif action == "descend" and alt <= env["floor_m"]:
-                action, note = "hold", "at_floor"
+            if action == "climb" and alt >= top:
+                action, note = "hold", ("at_ceiling" if alt >= env["ceiling_m"] else "near_ceiling")
+            elif action == "descend" and alt <= bottom:
+                action, note = "hold", ("at_floor" if alt <= env["floor_m"] else "near_floor")
         if action in self.TRAVEL_DIRECTION_DEG:
             radius = env.get("geofence_radius_m")
             dist, bearing, yaw = telemetry.get("home_dist_m"), telemetry.get("home_bearing_deg"), telemetry.get("yaw")
@@ -510,11 +515,11 @@ class Server:
                 action, note = "hold", "no_horizontal_authority"
             elif radius is not None and (dist is None or bearing is None or yaw is None):
                 action, note = "hold", "no_position"          # never translate without knowing where the fence is
-            elif radius is not None and dist >= radius:
+            elif radius is not None and dist >= min(radius, env.get("soft_radius_m", radius)):
                 # outward if the direction of travel has a component along the line from home to the drone
                 travel = float(yaw) + self.TRAVEL_DIRECTION_DEG[action]
                 if np.cos(np.radians(travel - float(bearing))) > 0:
-                    action, note = "hold", "at_fence"
+                    action, note = "hold", ("at_fence" if dist >= radius else "near_fence")
         if action in ("tilt_up", "tilt_down"):
             pitch = telemetry.get("gimbal_pitch")
             step = float(env.get("gimbal_step_deg", 0) or 0)
@@ -562,7 +567,7 @@ class Server:
             action, note = self.apply_envelope(chosen, telemetry)
             # Tell the model, next frame, when the fence stopped it. Only the fence: saying it had reached a height
             # or camera limit would hand it part of the state the probes are trying to read from the image.
-            if note == "at_fence" and self.cfg["policy"].get("fence_feedback"):
+            if note in ("at_fence", "near_fence") and self.cfg["policy"].get("fence_feedback"):
                 self.feedback = self.cfg["policy"]["fence_feedback"].format(move=chosen)
             elif chosen != "hold":
                 self.feedback = ""
