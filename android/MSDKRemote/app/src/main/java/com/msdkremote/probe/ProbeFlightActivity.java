@@ -91,12 +91,13 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     private static final int PROBLEM_COLOR = Color.rgb(198, 40, 40);
 
     /** Shown in the title and the first log line. Change it whenever this screen changes. */
-    private static final String APP_BUILD_LABEL = "v4 low + timer";
+    private static final String APP_BUILD_LABEL = "v4.1 no limits";
 
     /** In the order they are tried when the screen suggests a preset for a server. */
     private static final ProbeFlightRunner.Envelope[] PRESETS = {
             ProbeFlightRunner.INDOOR, ProbeFlightRunner.OUTDOOR_LOW,
-            ProbeFlightRunner.OUTDOOR, ProbeFlightRunner.OUTDOOR_OBSTACLES
+            ProbeFlightRunner.OUTDOOR, ProbeFlightRunner.OUTDOOR_OBSTACLES,
+            ProbeFlightRunner.OUTDOOR_FREE          // last: every outdoor server fits it
     };
 
     private final FrameSnapshotter snapshotter = new FrameSnapshotter();
@@ -109,6 +110,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     private RadioGroup presetGroup;
     private RadioButton radioIndoor;
     private RadioButton radioLow;
+    private RadioButton radioFree;
     private RadioButton radioOutdoor;
     private RadioButton radioObstacles;
     private CheckBox checkSticks;
@@ -222,6 +224,8 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         String savedPreset = prefs.getString("preset", ProbeFlightRunner.INDOOR.name);
         if (ProbeFlightRunner.OUTDOOR_LOW.name.equals(savedPreset))
             presetGroup.check(radioLow.getId());
+        else if (ProbeFlightRunner.OUTDOOR_FREE.name.equals(savedPreset))
+            presetGroup.check(radioFree.getId());
         else if (ProbeFlightRunner.OUTDOOR.name.equals(savedPreset))
             presetGroup.check(radioOutdoor.getId());
         else if (ProbeFlightRunner.OUTDOOR_OBSTACLES.name.equals(savedPreset))
@@ -284,7 +288,11 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         radioObstacles.setId(View.generateViewId());
         radioObstacles.setText("Outdoor, obstacles (" + describe(ProbeFlightRunner.OUTDOOR_OBSTACLES)
                 + ", server --floor-m)");
+        radioFree = new RadioButton(this);
+        radioFree.setId(View.generateViewId());
+        radioFree.setText("Outdoor, no limits (the pilot is the limit)");
         group.addView(radioIndoor);
+        group.addView(radioFree);
         group.addView(radioLow);
         group.addView(radioOutdoor);
         group.addView(radioObstacles);
@@ -411,6 +419,8 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
             return ProbeFlightRunner.INDOOR;
         if (radioLow.isChecked())
             return ProbeFlightRunner.OUTDOOR_LOW;
+        if (radioFree.isChecked())
+            return ProbeFlightRunner.OUTDOOR_FREE;
         if (radioObstacles.isChecked())
             return ProbeFlightRunner.OUTDOOR_OBSTACLES;
         return ProbeFlightRunner.OUTDOOR;
@@ -422,6 +432,8 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
             return "Indoor";
         if (preset == ProbeFlightRunner.OUTDOOR_LOW)
             return "Outdoor, low";
+        if (preset == ProbeFlightRunner.OUTDOOR_FREE)
+            return "Outdoor, no limits";
         if (preset == ProbeFlightRunner.OUTDOOR_OBSTACLES)
             return "Outdoor, obstacles";
         return "Outdoor, open ground";

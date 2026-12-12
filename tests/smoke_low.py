@@ -76,9 +76,8 @@ def main():
             rows.append({"seq": seq, "task": r["task_id"], "source": r["prompt_source"], "note": r["note"],
                          "action": r["action"]})
             drone.apply(r)
-            # the model's own moves stop at the soft limits: 3 and 18 m, and 8 m out (one move is 0.5 m)
-            assert 3.0 - 0.5 - 1e-6 <= drone.alt <= 18.0 + 0.5 + 1e-6, f"left the 3 to 18 m the model may use: {drone.alt}"
-            assert math.hypot(drone.north, drone.east) <= 8.5 + 1e-6, "passed the 8 m soft fence by more than one move"
+            assert 2.0 - 1e-6 <= drone.alt <= 20.0 + 1e-6, f"left the 2 to 20 m band: {drone.alt}"
+            assert math.hypot(drone.north, drone.east) <= 10.5 + 1e-6, "passed the 10 m fence by more than one move"
             time.sleep(0.002)
         return pd.DataFrame(rows)
 
@@ -101,8 +100,7 @@ def main():
 
     # the stand-in believes it is 30% higher than it is, so it stops short of each height
     notes = " ".join(first.note)
-    assert "near_fence" in notes and "at_fence" not in notes, "forward and explore should stop at the 8 m soft fence"
-    assert "blocked" in " ".join(model.seen), "the model should be told when the soft fence refused its move"
+    assert "at_fence" in notes, "forward and explore should have run into the 10 m fence"
     texts = pd.read_csv(tmp / "smoke_low01" / "commands.csv")
     assert set(texts.prompt_source) == {"schedule"}
     for tid, metres in (("alt_low", 5), ("alt_mid", 10), ("alt_high", 15)):
@@ -123,23 +121,35 @@ def main():
     low = fs.Server(Diver("descend"), copy.deepcopy(base_cfg), "smoke_low_floor")
     r = low.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": 2.0})
     assert (r["chosen"], r["action"], r["note"]) == ("descend", "hold", "at_floor"), r
-    r = low.handle(img, None, {"ts": time.time(), "seq": 2, "run_t": 1.0, "rel_alt": 3.0})
-    assert (r["action"], r["note"]) == ("hold", "near_floor"), r
     time.sleep(0.01)
-    r = low.handle(img, None, {"ts": time.time(), "seq": 3, "run_t": 2.0, "rel_alt": 3.6})
+    r = low.handle(img, None, {"ts": time.time(), "seq": 2, "run_t": 1.0, "rel_alt": 2.6})
     assert r["action"] == "descend" and r["vertical_mps"] == -0.5, r
     high = fs.Server(Diver("climb"), copy.deepcopy(base_cfg), "smoke_low_ceiling")
     r = high.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": 20.0})
     assert (r["action"], r["note"]) == ("hold", "at_ceiling"), r
-    r = high.handle(img, None, {"ts": time.time(), "seq": 2, "run_t": 1.0, "rel_alt": 18.0})
+
+    # optional inner limits (soft_ceiling_m and friends): off in this config, honoured when a config sets them
+    soft = copy.deepcopy(base_cfg)
+    soft["envelope"].update({"soft_ceiling_m": 18, "soft_floor_m": 3})
+    srv = fs.Server(Diver("climb"), soft, "smoke_low_soft")
+    r = srv.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": 18.0})
     assert (r["action"], r["note"]) == ("hold", "near_ceiling"), r
     time.sleep(0.01)
-    r = high.handle(img, None, {"ts": time.time(), "seq": 3, "run_t": 2.0, "rel_alt": 17.4})
-    assert r["action"] == "climb" and r["vertical_mps"] == 0.5, r
-    # a drone already above the soft ceiling may still come down
-    down = fs.Server(Diver("descend"), copy.deepcopy(base_cfg), "smoke_low_down")
-    r = down.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": 19.5})
-    assert r["action"] == "descend", r
+    r = high.handle(img, None, {"ts": time.time(), "seq": 2, "run_t": 1.0, "rel_alt": 18.0})
+    assert r["action"] == "climb", r                      # without the keys, 18 m is not a limit
+
+    # ---------------------------------------------------------------- the config with no envelope
+    free_cfg = common.load_yaml(common.CONFIGS / "flight_free_schedule.yaml")
+    free_cfg["logging"]["session_dir"] = str(tmp)
+    free_cfg["envelope"]["command_rate_hz"] = 1000.0
+    assert free_cfg["tasks"] == base_cfg["tasks"] and free_cfg["policy"]["prompt"] == base_cfg["policy"]["prompt"]
+    far = {"lat": -35.0, "lon": 149.0, "sats": 14, "yaw": 0.0, "home_dist_m": 150.0, "home_bearing_deg": 0.0}
+    for move, alt in (("climb", 60.0), ("descend", 0.6), ("forward", 30.0)):
+        srv = fs.Server(Diver(move), copy.deepcopy(free_cfg), f"smoke_free_{move}")
+        r = srv.handle(img, None, {"ts": time.time(), "seq": 1, "run_t": 0.0, "rel_alt": alt, **far})
+        assert (r["action"], r["note"]) == (move, ""), (move, r)      # nothing is refused, 150 m out or 60 m up
+    env = fs.Server(Diver("hold"), copy.deepcopy(free_cfg), "smoke_free_health").health()["envelope"]
+    assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"]) == (0, 120, 500), env
 
     # ---------------------------------------------------------------- --floor-m does not apply
     try:

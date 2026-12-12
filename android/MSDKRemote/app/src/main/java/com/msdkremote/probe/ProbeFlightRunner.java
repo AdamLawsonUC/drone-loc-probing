@@ -157,6 +157,15 @@ public class ProbeFlightRunner
     public static final Envelope OUTDOOR_LOW =
             new Envelope("outdoor-low", 2.0, 20.0, 0.5, 1.0, 1.0, 45.0, 10.0, 3.0);
     /**
+     * No envelope in practice (12 Dec 2026, the pilot's decision): the floor
+     * is the ground, the ceiling 120 m and the fence 500 m, and the margins
+     * are so wide that the run never ends because of where the drone is. The
+     * pilot is the limit: a stick or Stop takes over. The battery rule, the
+     * lost-link hover and the GPS requirement still apply.
+     */
+    public static final Envelope OUTDOOR_FREE =
+            new Envelope("outdoor-free", 0.0, 120.0, 1.0, 100000.0, 2.0, 45.0, 500.0, 100000.0);
+    /**
      * Open ground: 15 to 45 m inside a 40 m fence (28 Nov 2026; was up to 100 m
      * and 100 m). The run ends 5 m above the ceiling or 10 m beyond the fence.
      */

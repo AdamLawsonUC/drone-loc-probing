@@ -28,11 +28,6 @@ envelope:
   gimbal_min_deg: -90      # straight down
   gimbal_max_deg: 0        # level
   geofence_radius_m: 10    # horizontal distance from where Start was pressed; no move may carry the drone further out
-  # The model's own moves stop 2 m short of the ceiling and the fence and 1 m short of the floor (12 Dec, after
-  # the first low flight ran into the limits). The limits above stay as the hard ones the app enforces.
-  soft_ceiling_m: 18       # no climb once the drone is at 18 m
-  soft_floor_m: 3          # no descend once it is at 3 m
-  soft_radius_m: 8         # no move outward once it is 8 m from where Start was pressed
   min_battery_pct: 30      # at this battery level the app ends the run, hands back the sticks and says to land
   command_rate_hz: 1.0
   hold_on_stale_s: 3.0
