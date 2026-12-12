@@ -367,6 +367,7 @@ class Server:
         # One row per task given, in order: the record of what the model was asked and when.
         self.prompt_log = self.log_path.parent / "prompts.csv"
         self.run_index, self._last_task_key = 0, None
+        self._camera_key, self._camera_tries, self._camera_done = None, 0, True
         if self.prompt_log.exists():
             with self.prompt_log.open(newline="") as f:
                 runs = [r.get("run") for r in csv.DictReader(f)]
@@ -429,6 +430,38 @@ class Server:
                 return str(k["id"]), str(k["instruction"])
             t -= float(k["seconds"])
         return str(tasks[-1]["id"]), str(tasks[-1]["instruction"])
+
+    def scripted_camera(self, task: dict, telemetry: dict) -> Optional[float]:
+        """Camera move, in degrees, that the SCRIPT makes at the start of a timed task, or None.
+
+        A task in the config's timed list may carry camera_deg. When that task begins, the server points the
+        camera there itself (the frame is logged with the note camera_set and the model's own choice is kept in
+        `chosen` but not flown). Added 12 Dec 2026: the model never tilts the camera back up, so without this
+        every frame after the first camera task looks straight down and the probes get one camera angle."""
+        if task["source"] != "schedule":
+            return None
+        tasks = self.cfg.get("tasks") or []
+        t = telemetry.get("run_t")
+        if not tasks or t is None:
+            return None
+        t = float(t) % sum(float(k["seconds"]) for k in tasks)
+        index = len(tasks) - 1
+        for i, k in enumerate(tasks):
+            if t < float(k["seconds"]):
+                index = i
+                break
+            t -= float(k["seconds"])
+        key = (self.run_index, index)
+        if key != self._camera_key:
+            self._camera_key, self._camera_tries, self._camera_done = key, 0, False
+        target, pitch = tasks[index].get("camera_deg"), telemetry.get("gimbal_pitch")
+        if self._camera_done or target is None or pitch is None:
+            return None
+        if abs(float(pitch) - float(target)) <= 3.0 or self._camera_tries >= 4:
+            self._camera_done = True                  # there, or the camera is not answering: stop asking
+            return None
+        self._camera_tries += 1
+        return float(target) - float(pitch)
 
     def current_task(self, telemetry: dict) -> dict:
         """What the model is asked to do on this frame: {id, text, source, n, ts, target, note}.
@@ -572,6 +605,9 @@ class Server:
             elif chosen != "hold":
                 self.feedback = ""
             note = " ".join(x for x in (note, task["note"]) if x)
+            camera_move = self.scripted_camera(task, telemetry)
+            if camera_move is not None:
+                action, note = "hold", " ".join(x for x in ("camera_set", task["note"]) if x)
         env = self.cfg["envelope"]
         fwd, right, up, turn, tilt = self.MOVES[action]
         vertical = up * float(env["max_vertical_mps"])
@@ -579,6 +615,8 @@ class Server:
         right_mps = right * float(env.get("max_horizontal_mps", 0) or 0)
         yaw_dps = turn * float(env.get("yaw_rate_dps", 0) or 0)
         gimbal_delta = tilt * float(env.get("gimbal_step_deg", 0) or 0)
+        if camera_move is not None:
+            gimbal_delta = round(camera_move, 1)
         server_ms = (time.time() - t0) * 1000
         frame_ms = (time.time() - float(telemetry["ts"])) * 1000 if telemetry.get("ts") else None
         delta = getattr(getattr(self.policy, "hook", None), "delta", 0.0)

@@ -143,6 +143,28 @@ def main():
     free_cfg["logging"]["session_dir"] = str(tmp)
     free_cfg["envelope"]["command_rate_hz"] = 1000.0
     assert free_cfg["tasks"] == base_cfg["tasks"] and free_cfg["policy"]["prompt"] == base_cfg["policy"]["prompt"]
+
+    # the script points the camera when a task with camera_deg begins; the model's choice is logged, not flown
+    cam = fs.Server(Diver("climb"), copy.deepcopy(free_cfg), "smoke_free_camera")
+    tel = lambda seq, t, pitch: {"ts": time.time(), "seq": seq, "run_t": t, "rel_alt": 8.0, "gimbal_pitch": pitch}
+    r = cam.handle(img, None, tel(1, 0.0, -90.0))                     # alt_mid begins, camera straight down
+    assert (r["chosen"], r["action"], r["note"], r["gimbal_delta_deg"]) == ("climb", "hold", "camera_set", 90.0), r
+    r = cam.handle(img, None, tel(2, 1.0, -40.0))                     # still on its way up
+    assert (r["action"], r["note"], r["gimbal_delta_deg"]) == ("hold", "camera_set", 40.0), r
+    time.sleep(0.01)
+    r = cam.handle(img, None, tel(3, 2.0, -1.0))                      # there: the model flies again
+    assert (r["action"], r["note"], r["gimbal_delta_deg"]) == ("climb", "", 0.0), r
+    time.sleep(0.01)
+    r = cam.handle(img, None, tel(4, 3.0, -60.0))                     # later in the same task it is left alone
+    assert r["action"] == "climb" and r["gimbal_delta_deg"] == 0.0, r
+    r = cam.handle(img, None, tel(41, 40.0, 0.0))                     # look_around begins: to -45
+    assert (r["action"], r["note"], r["gimbal_delta_deg"]) == ("hold", "camera_set", -45.0), r
+    time.sleep(0.01)
+    r = cam.handle(img, None, tel(71, 70.0, -45.0))                   # cam_down: no camera_deg, the model's
+    assert r["note"] == "" and r["action"] == "climb", r
+    stuck = fs.Server(Diver("climb"), copy.deepcopy(free_cfg), "smoke_free_camera_stuck")
+    moves = [stuck.handle(img, None, tel(i, float(i - 1), -90.0))["note"] for i in range(1, 8)]
+    assert moves[:4] == ["camera_set"] * 4 and "camera_set" not in moves[4:], moves   # a camera that does not answer is given up on
     far = {"lat": -35.0, "lon": 149.0, "sats": 14, "yaw": 0.0, "home_dist_m": 150.0, "home_bearing_deg": 0.0}
     for move, alt in (("climb", 60.0), ("descend", 0.6), ("forward", 30.0)):
         srv = fs.Server(Diver(move), copy.deepcopy(free_cfg), f"smoke_free_{move}")
