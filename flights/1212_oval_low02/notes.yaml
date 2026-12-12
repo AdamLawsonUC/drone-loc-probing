@@ -1,0 +1,34 @@
+# Pilot notes for one session (docs/data_collection_protocol.md, section 11).
+# Written 12 Dec 2026 from what Adam said in chat and from the session's own log. "not recorded" = nobody wrote it down.
+session: 1212_oval_low02
+date: 2026-12-12
+local_time_start: "14:07"
+local_time_end: "14:10"
+site: oval                      # from the session name; to confirm
+take_off_point: "not recorded"
+config: configs/flight_low_schedule.yaml     # 2 to 20 m, 10 m fence, with the soft limits (moves stop 2 m inside) that were removed afterwards
+code: 046d13b
+floor_m: 2
+dji_max_altitude_m: "not recorded"
+weather: "not recorded"
+wind: "not recorded (the pilot gave about 14 km/h for the 16:33 flight the same afternoon)"
+pilot: Adam Lawson
+network: "uni Wi-Fi, laptop tunnel to a rented RTX 4090 (Vast.ai instance 65377651, Australia)"
+round_trip_ms: "not recorded"   # phone-side number
+frame_age_at_reply_ms_median: 239            # from commands.csv (server side)
+battery_start_pct: 54           # from the log
+battery_end_pct: 42             # from the log
+run_ended_by: "stick takeover"
+takeovers: 1
+takeover_reason: "the model kept asking for moves the limits refused (pilot: 'It failed again because of the envelope'); the drone was at 18.6 m during explore"
+standard_pass: "not completed: stopped during explore, 198 s recorded"
+tasks_after_the_pass: ""
+what_the_model_did: >-
+  Stayed inside the limits (2.4 to 19.0 m, 9.3 m from the start at the furthest). About 15 m: climbed for the
+  whole task, 18 of the climbs refused near the ceiling. Camera tasks: tilt down only. Explore: all 40 moves
+  refused near the fence.
+height_on_ground_after_landing_m: "not recorded"
+anything_odd: "1212_oval_low01, started just before this session, recorded nothing."
+frames: 198
+activation_files: 198
+archive: "C:\\Dev\\dlp-cloud-20261212-060229.tgz"

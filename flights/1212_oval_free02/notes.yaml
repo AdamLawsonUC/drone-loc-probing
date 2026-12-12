@@ -1,0 +1,35 @@
+# Pilot notes for one session (docs/data_collection_protocol.md, section 11).
+# Written 12 Dec 2026 from what Adam said in chat and from the session's own log. "not recorded" = nobody wrote it down.
+session: 1212_oval_free02
+date: 2026-12-12
+local_time_start: "16:33"
+local_time_end: "16:45"
+site: oval                      # from the session name; to confirm
+take_off_point: "not recorded"
+config: configs/flight_free_schedule.yaml    # no envelope; the script sets the camera (camera_deg)
+code: 544eb85
+floor_m: 0                      # no software height or area limit on this flight
+dji_max_altitude_m: "not recorded"
+weather: "not recorded"
+wind: "about 14 km/h (pilot's figure)"
+pilot: Adam Lawson
+network: "uni Wi-Fi, laptop tunnel to a rented RTX 4090 (Vast.ai instance 65377651, Australia)"
+round_trip_ms: "not recorded"   # phone-side number
+frame_age_at_reply_ms_median: 226            # from commands.csv (server side)
+battery_start_pct: 79           # from the log
+battery_end_pct: 42             # from the log
+run_ended_by: "stick takeover"
+takeovers: 1
+takeover_reason: "people walked within 30 metres of the drone"
+standard_pass: "two complete passes; the third was cut short after 76 s, during its first cam_down"
+tasks_after_the_pass: ""
+what_the_model_did: >-
+  Height tasks with the camera level: about 10 m ended at 10.7 m twice; about 15 m levelled off near 20 m;
+  about 5 m went down to 2.2 and 3.6 m. Look around: always turned left. Camera tasks: tilt down every time,
+  never tilt up. Forward and explore: forward on every move, so the drone ended 53 m from where Start was pressed.
+  Never chose turn right, back, slide left or slide right.
+height_on_ground_after_landing_m: "not recorded"
+anything_odd: "Start was pressed twice: a 12 s run, then the real run of 696 s. Frames 1 to 12 belong to the first."
+frames: 708
+activation_files: 708
+archive: "C:\\Dev\\dlp-cloud-20261212-060229.tgz"

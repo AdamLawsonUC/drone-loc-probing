@@ -1,0 +1,34 @@
+# Pilot notes for one session (docs/data_collection_protocol.md, section 11).
+# Written 12 Dec 2026 from what Adam said in chat and from the session's own log. "not recorded" = nobody wrote it down.
+session: 1212_oval_free01
+date: 2026-12-12
+local_time_start: "14:52"
+local_time_end: "14:57"
+site: oval                      # from the session name; to confirm
+take_off_point: "not recorded"
+config: configs/flight_free_schedule.yaml    # no envelope; before the camera script
+code: f582c87
+floor_m: 0                      # no software height or area limit on this flight
+dji_max_altitude_m: "not recorded"
+weather: "not recorded"
+wind: "not recorded (the pilot gave about 14 km/h for the 16:33 flight the same afternoon)"
+pilot: Adam Lawson
+network: "uni Wi-Fi, laptop tunnel to a rented RTX 4090 (Vast.ai instance 65377651, Australia)"
+round_trip_ms: 280              # read off the phone screenshot during this flight
+frame_age_at_reply_ms_median: 258            # from commands.csv (server side)
+battery_start_pct: 100          # from the log
+battery_end_pct: 86             # from the log
+run_ended_by: "stick takeover"
+takeovers: 1
+takeover_reason: "the camera was stuck straight down (pilot: 'I had to stop it because the gimbal again'); the drone was at 28.6 m during cam_level"
+standard_pass: "not completed: stopped during cam_level, 246 s recorded"
+tasks_after_the_pass: ""
+what_the_model_did: >-
+  Climbed for the whole of both height tasks, to 29.3 m when asked for about 15 m. Look around: turned left.
+  Every camera task: tilt down, never tilt up, so the camera stayed straight down. Forward and explore: forward
+  on every move, 31.9 m from the start at the furthest.
+height_on_ground_after_landing_m: "not recorded"
+anything_odd: "Start was pressed three times in this session."
+frames: 246
+activation_files: 246
+archive: "C:\\Dev\\dlp-cloud-20261212-060229.tgz"
