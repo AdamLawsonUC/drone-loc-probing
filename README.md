@@ -78,7 +78,8 @@ pass on a timer with no buttons (`policy.pilot_prompts: false`); `python tests/s
 
 Without wolfgang, the server runs on a rented 24 GB GPU with the same package versions and no Docker:
 `bash cloud/setup.sh` once, then `bash cloud/run_server.sh` with the same arguments as `docker/run_server.sh`.
-Deploy and test steps are in `docs/cloud_deploy.md`. `scripts/24_machine_match.py` replays recorded frames on the
+Deploy and test steps are in `docs/cloud_deploy.md`. On an RTX 50 series card, which wolfgang's torch does not
+run on, the setup installs torch 2.7.1+cu128 instead and says so; every other package stays the same. `scripts/24_machine_match.py` replays recorded frames on the
 new machine and compares the activations with the stored ones; `python tests/smoke_machine_match.py` checks the
 script itself. Every session's `session.json` now records the machine, GPU, library versions and model snapshot.
 

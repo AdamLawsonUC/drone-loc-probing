@@ -4,6 +4,7 @@
 #   bash cloud/pack_sessions.sh                         every session in flights/
 #   bash cloud/pack_sessions.sh 1212_oval_low01 ...     only these sessions
 # results/ goes in as well: it holds this machine's check_env and machine_match records, which the paper needs.
+# So does data/ if a script has written a manifest there.
 # Prints the file, its size and its SHA-256, and the two commands to run on the laptop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +25,7 @@ else
 fi
 [ "${#items[@]}" -gt 0 ] || { echo "flights/ is empty." >&2; exit 1; }
 [ -d results ] && items+=("results")
+if [ -d data ] && [ -n "$(find data -type f ! -name .gitkeep | head -n 1)" ]; then items+=("data"); fi
 
 count() { if [ -d "$1" ]; then find "$1" -name "$2" | wc -l; else echo 0; fi; }
 

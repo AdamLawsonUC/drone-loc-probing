@@ -2,8 +2,11 @@
 # (results/*/env.lock, identical from 11 Nov to 10 Dec 2026), so activations from the two machines can be pooled.
 # Needs Python 3.11 or 3.12. cloud/setup.sh installs this file; do not install it by hand without reading that.
 #
-# torch 2.5.1+cu121 and torchvision 0.20.1+cu121 are NOT listed here: cloud/setup.sh installs them first, from
-# the PyTorch cu121 index, and then checks the versions. Listing them here would fetch a different CUDA build.
+# torch and torchvision are NOT listed here: cloud/setup.sh installs them first, from the PyTorch site, and then
+# checks the versions. Listing them here would fetch a different CUDA build. It installs wolfgang's pair
+# (2.5.1+cu121 and 0.20.1+cu121) on every card that can run it, and 2.7.1+cu128 with 0.22.1+cu128 on the RTX 50
+# series and other Blackwell cards, which cannot. Everything below is the same either way; the list was checked
+# to resolve with both pairs on Python 3.11 and 3.12.
 
 # the model
 transformers==4.57.6

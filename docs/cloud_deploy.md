@@ -33,12 +33,36 @@ Vast.ai is assumed below; any provider that gives a root SSH login on Ubuntu wor
 
 | Setting | Choose |
 | --- | --- |
-| GPU | one RTX 4090 or RTX 3090 (24 GB). An A5000, A6000, L4 or A10 also works. **Not the RTX 50 series**: the torch build wolfgang used does not run on it, and `setup.sh` stops if it sees one |
+| GPU | first choice: one RTX 4090 or RTX 3090 (24 GB); an A5000, A6000, RTX 6000 Ada, L4, A10, A40 or L40S also works. These run wolfgang's own torch. An RTX 5090 or another Blackwell card works too, but under a newer torch: read "RTX 50 series cards" below before flying data on one |
 | Disk | 60 GB |
 | Image | any Ubuntu image with SSH access; Vast's own PyTorch or CUDA template is fine. The setup builds its own environment, so what the image has installed does not matter |
 | Launch mode | SSH. Take a machine that offers a direct connection if one is listed |
 | Where | as close as you can get: Australia or New Zealand, then Asia, then the US west coast. Distance is delay on every frame |
 | Price | on 1 Dec 2026 a 24 GB RTX 4090 on Vast.ai was roughly US$0.24 to $0.53 an hour |
+
+## RTX 50 series cards (added 12 Dec 2026)
+
+wolfgang's torch (2.5.1+cu121) has no code for the RTX 50 series or the Blackwell workstation cards (RTX 5090,
+RTX PRO 6000 Blackwell). On 12 Dec the Australian machines Adam found on Vast.ai were an RTX PRO 6000 Blackwell,
+an RTX 5090 and one RTX 4090 that was gone within minutes. So `cloud/setup.sh` now picks the torch by the card:
+
+| Card | torch | Same as wolfgang |
+| --- | --- | --- |
+| RTX 3090, RTX 4090, A5000, A6000 and the other older cards | 2.5.1+cu121 | yes |
+| RTX 5090 and other Blackwell cards | 2.7.1+cu128, the nearest later release that runs on them | no |
+
+Every other package is the same on both. `setup.sh` says which torch it chose in its first step, and each
+session's `session.json` records it.
+
+What this means for the data:
+
+- Fly all the data flights under one torch and, if you can, on one GPU model. Desk tests can be on anything.
+- Sessions made under different torch versions or on different GPU models are compared with Test 4 before they
+  share a probe. If they are too far apart, the older sessions' stored frames are replayed on the machine the
+  new flights use, so that every activation comes from one setup.
+- To have one environment on every card, old or new, set the newer torch by hand on the older ones:
+  `DLP_TORCH=cu128 bash cloud/setup.sh`. It runs on the RTX 3090 and 4090 as well. That is the choice to make if
+  the flights will be on whichever Australian card is free on the day.
 
 ## Deploy (once per rented machine, about 15 minutes)
 
@@ -70,6 +94,7 @@ and push first.
    bash cloud/setup.sh
    ```
    It prints four steps and ends with `== Setup finished`. The model download (about 17 GB) is most of the time.
+   Its first step prints the card and the torch it will install.
    If it stops, it says why in one line starting `SETUP STOPPED`. It is safe to run again.
 
 What step 4 leaves behind: `/workspace/dlp-venv` (the environment), `/workspace/hf` (the model),
@@ -176,11 +201,15 @@ Tested, in software, on a machine without a GPU:
 - the smoke tests (`tests/smoke_low.py`, `smoke_prompts.py`, `smoke_phase1.py`, `smoke_machine_match.py`) inside
   that environment
 - `scripts/24_machine_match.py` reading the real `machine_ref_1206.tgz`, with a stand-in for the model
+- the choice of torch in `cloud/setup.sh` (12 Dec), with stand-ins for the GPU query and the installer: the
+  RTX 5090 and RTX PRO 6000 Blackwell get 2.7.1+cu128, the RTX 4090, A5000 and RTX 5000 Ada get 2.5.1+cu121, and
+  `DLP_TORCH=cu128` forces the newer one. The pinned packages resolve together with either torch
 
 Not tested, because it needs a GPU, the PyTorch download site or Hugging Face, none of which could be reached
 from where this was written:
-- the torch install, the model download and the model load in `cloud/setup.sh` (steps 2 to 4 on a real machine).
-  The script checks the torch version and the GPU itself and stops with a reason if either is wrong
+- the torch install, the model download and the model load in `cloud/setup.sh` (steps 2 to 4 on a real machine),
+  for either torch. The script checks the torch version and the GPU itself and stops with a reason if either
+  is wrong. The flight server has never been run under torch 2.7.1
 - how close a rented GPU's activations are to the A100's (Test 4 answers that)
 - the delay from the flying site to a rented machine (Tests 2 and 3 answer that)
 - Vast.ai itself: the steps above follow its documentation, not a run
