@@ -7,11 +7,13 @@ It starts the real flight server class on the low config with a stand-in for the
 through two Starts of the timed script, and runs scripts 61 and 63 on what was recorded.
 
 What it checks
-  - what the app is told: 2 to 20 m, a 10 m fence, 0.5 m/s moves, 12 timed tasks, no buttons, pilot tasks off
+  - what the app is told: 2 to 20 m, a 10 m fence, 0.5 m/s moves, 16 timed tasks, no buttons, pilot tasks off
   - the model flies by itself: every frame's task comes from the timer, in the script's order, and a button or a
     typed task sent by the app is ignored and noted
   - the limits: no descend at the 2 m floor, no climb at the 20 m ceiling, no travel outward at the 10 m fence
   - a second Start begins the script again from the top
+  - the four direction tasks of version 5 (sideways right and left, backwards, turn right) reach the model, are
+    marked by script 63, and bring the drone back: with no envelope a pass ends 10 m from its start, not 30 m
   - --floor-m is refused for this config (its heights are fixed)
   - session.json records the machine; scripts 61 and 63 read the session and mark the 5, 10 and 15 m tasks
 The runs it creates in results/ are deleted at the end.
@@ -54,9 +56,10 @@ def main():
     env = health["envelope"]
     assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (2, 20, 10, 30), env
     assert (env["max_vertical_mps"], env["max_horizontal_mps"]) == (0.5, 0.5), env
-    assert health["prompts"] == [] and health["n_tasks"] == 12 and health["idle_prompt"] == "", health
+    assert health["prompts"] == [] and health["n_tasks"] == 16 and health["idle_prompt"] == "", health
     assert health["pilot_prompts"] is False
-    assert total == 310, total
+    assert total == 395, total                           # 6 min 35 s (version 5)
+    assert base_cfg["policy"]["prompt_version"] == 5
     session = json.loads((tmp / "smoke_low01" / "session.json").read_text())
     assert {"host", "python", "packages", "gpu"} <= set(session["machine"]), session.get("machine")
 
@@ -105,6 +108,10 @@ def main():
     assert set(texts.prompt_source) == {"schedule"}
     for tid, metres in (("alt_low", 5), ("alt_mid", 10), ("alt_high", 15)):
         assert texts[texts.task_id == tid].task_text.str.contains(f"about {metres} metres").all(), tid
+    # version 5: each direction task reaches the model in its own words, and the stand-in answers with that move
+    for tid in ("slide_right", "slide_left", "back", "turn_right"):
+        rows = texts[texts.task_id == tid]
+        assert len(rows) >= 15 and set(rows.chosen) == {tid}, (tid, rows.chosen.value_counts().to_dict())
     tasks = pd.read_csv(tmp / "smoke_low01" / "prompts.csv")
     assert set(tasks.source) == {"schedule"} and list(tasks.task_id[:3]) == ["alt_mid", "look_around", "cam_down"]
     assert tasks.run.max() == 2, "two Starts are two runs"
@@ -165,6 +172,22 @@ def main():
     stuck = fs.Server(Diver("climb"), copy.deepcopy(free_cfg), "smoke_free_camera_stuck")
     moves = [stuck.handle(img, None, tel(i, float(i - 1), -90.0))["note"] for i in range(1, 8)]
     assert moves[:4] == ["camera_set"] * 4 and "camera_set" not in moves[4:], moves   # a camera that does not answer is given up on
+    # one pass with no envelope: the travel is sideways right and back left, 30 m out (forward, explore), 20 m back
+    walk = fs.Server(sp.StandInModel(), copy.deepcopy(free_cfg), "smoke_free_pass")
+    drone, furthest, flown = sp.Drone(), 0.0, {}
+    drone.alt = 10.0
+    for seq in range(1, total + 1):
+        t = drone.telemetry(seq, {})
+        t["run_t"] = float(seq - 1)
+        r = walk.handle(img, None, t)
+        drone.apply(r)
+        furthest = max(furthest, math.hypot(drone.north, drone.east))
+        flown.setdefault(r["task_id"], set()).add(r["action"])
+        time.sleep(0.002)
+    end = math.hypot(drone.north, drone.east)
+    assert furthest >= 29.0 and abs(end - 10.0) <= 1.0, (furthest, end)
+    for tid in ("slide_right", "slide_left", "back", "turn_right"):
+        assert flown[tid] == {tid}, (tid, flown[tid])                # flown, not refused and not replaced
     far = {"lat": -35.0, "lon": 149.0, "sats": 14, "yaw": 0.0, "home_dist_m": 150.0, "home_bearing_deg": 0.0}
     for move, alt in (("climb", 60.0), ("descend", 0.6), ("forward", 30.0)):
         srv = fs.Server(Diver(move), copy.deepcopy(free_cfg), f"smoke_free_{move}")
@@ -212,6 +235,9 @@ def main():
     high_tries = attempts[attempts.task_id == "alt_high"]
     assert not high_tries.success.any() and (high_tries.end_state < 13).all(), high_tries[["end_state", "success"]]
     assert attempts[attempts.task_id == "cam_down"].success.all()
+    for tid in ("slide_right", "slide_left", "back", "turn_right"):         # the direction tasks are marked too
+        got = marks[marks.task_id == tid]
+        assert len(got) >= 10 and set(got.kind) == {"move"} and got.decision_correct.all(), (tid, len(got))
 
     for run in runs:
         shutil.rmtree(run, ignore_errors=True)

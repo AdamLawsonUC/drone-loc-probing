@@ -335,8 +335,8 @@ bash cloud/run_server.sh --model qwen2.5-vl-7b --config configs/flight_low_sched
    "Model flies" OFF, Start, wait for lines, Stop (this warms the model up).
 2. Take off. Climb by hand to about 5 m over the middle of the clear ground.
 3. Tick "Model flies", Start, confirm. There is nothing to press. The task line shows what the timer has given
-   the model. One pass is 5 minutes 10 seconds, in the order of the standard pass (section 6) with heights of
-   10, 15 and 5 m, and then it repeats.
+   the model. One pass is 6 minutes 35 seconds from version 5 (section 14; it was 5 minutes 10 seconds in
+   version 4), with heights of 10, 15 and 5 m, and then it repeats.
 4. If the model gets stuck or the run ends at a limit: take over with a stick, fly back over the middle, Start.
    The script begins again from the top, and the server logs it as a new run of the same session.
 5. Take over before 30% if you can, land, and leave it on the ground for 10 seconds (the height it then reports
@@ -359,9 +359,86 @@ What version 4 changes for the analysis:
 - Sessions recorded on a rented GPU and on wolfgang are compared with `scripts/24_machine_match.py` before their
   activations share a probe (`docs/cloud_deploy.md`, Test 4).
 
-Status: the server side is tested in software (`python tests/smoke_low.py`). The app changes (the Outdoor, low
-preset and the screen without task controls) are type-checked only and have not been built or run on a phone. Do
-the bench run of `docs/cloud_deploy.md` Test 3, or the same with wolfgang, before the first flight with them.
+Status: the server side is tested in software (`python tests/smoke_low.py`). The app was built and flown on
+12 Dec 2026 (four sessions on a rented RTX 4090; see the status file).
+
+## 14. Version 5: the script sets the camera, no-limits flights, four direction tasks
+
+All three were decided on 12 Dec 2026, from what the first four flights with the fixed script showed.
+
+**The script sets the camera.** The model answered tilt down for every camera task and never tilt up, so after the
+first camera task the camera stayed straight down. A task in the script can now carry `camera_deg`: when it begins,
+the server points the camera there itself. Those frames are logged with the note `camera_set`; the model's own
+answer is still recorded in `chosen`, and the move flown is hold. The model is not told. The four camera tasks and
+hold carry no `camera_deg`: there the camera is the model's. Flown in `1212_oval_free02`: 13 resets, each at its
+angle within two frames.
+
+**Flights with no limits** (`configs/flight_free_schedule.yaml`, app preset "Outdoor, no limits"). With a height
+band and a fence, the model kept asking for moves that were refused and the run stalled. The pilot holds the
+certifications for these flights and is the limit: a stick, or Stop, takes over at once. The script, prompt and
+speeds are those of the low config. `configs/flight_low_schedule.yaml` keeps its 2 to 20 m band and 10 m fence for
+anyone who wants them. The paper says which sessions had no software limit.
+
+**Four direction tasks.** The model was never asked to slide, fly backwards or turn right, and never chose to, so
+the drone only travelled forward: 53 m from its start after two passes of `1212_oval_free02`. Version 5 adds
+`slide_right`, `slide_left`, `back` and `turn_right` to the script. The prompt and the eleven moves are unchanged,
+and so are the wording, seconds and targets of the twelve earlier tasks.
+
+One pass of version 5, 6 minutes 35 seconds:
+
+| # | Task | Seconds | Camera set by the script | Marked against |
+| --- | --- | --- | --- | --- |
+| 1 | `alt_mid`, about 10 m | 40 | level | height within 2 m |
+| 2 | `look_around` | 30 | 45 degrees down | a full turn |
+| 3 | `cam_down` | 15 | the model's | camera straight down |
+| 4 | `alt_high`, about 15 m | 40 | level | height within 2 m |
+| 5 | `slide_right` (new) | 15 | level | the move slide_right |
+| 6 | `slide_left` (new) | 15 | level | the move slide_left |
+| 7 | `cam_45` | 15 | the model's | camera at 45 degrees |
+| 8 | `forward` | 20 | 45 degrees down | the move forward |
+| 9 | `explore` | 40 | 45 degrees down | not marked |
+| 10 | `back` (new) | 40 | 45 degrees down | the move back |
+| 11 | `cam_level` | 15 | the model's | camera level |
+| 12 | `alt_low`, about 5 m | 40 | level | height within 2 m |
+| 13 | `turn_right` (new) | 15 | level | the move turn_right |
+| 14 | `look_around` | 30 | 45 degrees down | a full turn |
+| 15 | `cam_down` | 15 | the model's | camera straight down |
+| 16 | `hold` | 10 | the model's | the move hold |
+
+Why this order:
+
+- All the travel (tasks 5 to 10) is at the upper height and on one heading, with no turn in between. Right and
+  left cancel. Forty seconds of back undoes the forward task and half of an explore flown all forward, so a pass
+  ends about 10 m from where it began, where version 4 ended 30 m away.
+- Flying backwards retraces ground the drone has just flown over. The Mini 3 does not see behind it and neither
+  does the model, so the pilot watches that leg.
+- Each camera task begins from the camera angle it began from in version 4, so the camera tasks of the two
+  versions can be compared.
+- Nothing travels after `alt_low`: near the ground the drone only turns, tilts the camera and holds.
+
+What version 5 changes for the analysis:
+
+- Sessions are compared within a version. Version 4: the four sessions of 12 Dec. Version 5: everything after.
+- The direction tasks are steering tasks like `forward`: one right move, marked by script 63, and a check that the
+  model follows a plain instruction for each move.
+- On the six, now ten, tasks with `camera_deg` the camera angle is the experimenter's, not the model's. Camera
+  pitch read from those frames says nothing about the model's control of the camera; the camera tasks do.
+- `look_around` and `explore` name no direction, so which way the model turns and travels when it is free stays
+  measurable (left and forward, on every flight so far).
+- `camera_set` frames are valid for probing (picture, pose and the model's answer are all real). The move flown on
+  them was not the model's.
+
+The flight, with no limits (the low config takes the same steps with preset Outdoor, low):
+
+```
+bash cloud/run_server.sh --model qwen2.5-vl-7b --config configs/flight_free_schedule.yaml --save-frames --save-activations --session <date>_<site>_free01
+```
+
+App preset Outdoor, no limits, "Model flies" ON. Start over the middle of clear ground at about 5 m. Three passes
+fit in one battery (about 3% a minute on 12 Dec).
+
+Status: tested in software (`python tests/smoke_low.py`). The camera script has been flown. The direction tasks
+have not: whether the model answers them with the right move is the first thing to read from the next flight.
 
 ## Limits to know about
 
@@ -373,5 +450,5 @@ the bench run of `docs/cloud_deploy.md` Test 3, or the same with wolfgang, befor
 - Images are stored at 640 pixels wide and the model sees them at 448.
 - Height is relative to the take-off point. On a slope that is not height above ground.
 - Heading is the compass heading. Do a compass calibration if the drone asks for one.
-- The altitude results will hold for the band flown (15 to 45 m for the version 3 flights, 2 to 20 m for the
-  version 4 flights), and the paper says so.
+- The altitude results will hold for the band flown (15 to 45 m for the version 3 flights, 2 to 20 m asked for in
+  the version 4 and 5 flights), and the paper says so.

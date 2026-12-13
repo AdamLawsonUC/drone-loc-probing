@@ -70,6 +70,12 @@ class StandInModel:
             return ("tilt_up" if pitch < -5 else "hold"), None
         if "45 degrees" in task:
             return ("tilt_down" if pitch > -40 else "tilt_up" if pitch < -50 else "hold"), None
+        if "sideways to the right" in task:
+            return "slide_right", None
+        if "sideways to the left" in task:
+            return "slide_left", None
+        if "backwards" in task:
+            return "back", None
         if "to the left" in task:
             return "turn_left", None
         if "to the right" in task or "full circle" in task:

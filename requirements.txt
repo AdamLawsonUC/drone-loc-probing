@@ -10,6 +10,7 @@ pandas>=2.2
 pyyaml>=6.0
 pillow>=10.0
 tqdm>=4.66
+# Tello client (the laptop only, not the server):  pip install djitellopy==2.5.0   (see docs/tello_indoor.md)
 # flight server and client
 fastapi>=0.110
 uvicorn[standard]>=0.29

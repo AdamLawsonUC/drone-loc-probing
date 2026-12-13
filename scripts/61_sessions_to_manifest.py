@@ -18,8 +18,11 @@ Labels and their limits
   altitude_agl  the aircraft's relative altitude, i.e. height above the take-off point, in 0.1 m steps. It equals
                 height above ground only over flat ground level with the take-off point; altitude_method says so.
                 The DEM correction for sloped sites is applied later by 60_dji_to_manifest.py.
-  yaw           compass heading, converted from the SDK's -180..180 to 0..360 degrees
-  pitch         gimbal pitch in degrees, 0 = level, -90 = straight down
+                Tello sessions (81_tello_client.py) carry altitude_method "tof": the height above whatever is
+                under the drone, from its downward range sensor, to the centimetre.
+  yaw           compass heading, converted from the SDK's -180..180 to 0..360 degrees. In a Tello session it is
+                the gyro heading counted from where the drone pointed when it was switched on, not a compass
+  pitch         gimbal pitch in degrees, 0 = level, -90 = straight down; empty for a Tello (fixed camera)
   x, y          metres east and north of the session's first GPS fix; empty without a fix (indoors)
   traj_id       the session cut into --segment_s second pieces; the bootstrap resamples these, because
                 neighbouring frames are not independent
@@ -91,7 +94,9 @@ def load_session(flights: Path, session: str, site: str, include_ground: bool, s
     out["flight_id"] = session
     out["timestamp"] = t
     out["sats"] = pd.to_numeric(k["sats"], errors="coerce")
-    out["altitude_method"] = "rel_takeoff"
+    # the Mini 3 app sends height above the take-off point; a client that measures height another way says so
+    # in its telemetry (the Tello client: "tof", the downward range sensor, or "h")
+    out["altitude_method"] = tel[keep].map(lambda t: str(t.get("alt_method") or "rel_takeoff"))
     out["policy"] = policy
     out["action"] = k["action"]
     out["steer_delta"] = pd.to_numeric(k["steer_delta"], errors="coerce")

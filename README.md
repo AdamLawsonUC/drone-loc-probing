@@ -48,6 +48,8 @@ python scripts/80_flight_server.py --model qwen2.5-vl-7b --port 8765
 ```
 
 Hardware bring-up, stage by stage, is in `docs/hardware_bringup.md`; the app side is in `android/README.md`.
+Indoor flights with a Ryze Tello (no phone app: `scripts/81_tello_client.py` on the laptop, with
+`configs/flight_tello_indoor.yaml` on the server) are in `docs/tello_indoor.md`.
 Other policies for testing without the model: `--policy pattern` (climb, hold, descend, hold in turn) and
 `--policy baro` (holds the target altitude from telemetry). `--config configs/flight_indoor.yaml` selects the
 indoor envelope and `--save-frames` keeps every frame received.
