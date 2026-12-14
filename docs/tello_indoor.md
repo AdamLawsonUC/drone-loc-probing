@@ -5,9 +5,12 @@ same kind of timed script, on a different drone, indoors. Nothing on the Mini 3 
 days when the weather stops the Mini 3, and for trying the steered flight indoors before it is flown outdoors.
 
 Files: `configs/flight_tello_indoor.yaml` (the room limits and the script), `scripts/81_tello_client.py` (the
-laptop program that replaces the phone app), `tests/smoke_tello.py` (the software test).
+laptop program that replaces the phone app), `scripts/tello_check.py` (a 30 second check flight, section 2),
+`tests/smoke_tello.py` (the software test).
 
-Status: tested in software only (section 8). No real Tello has flown with it yet.
+Status: one real flight, 13 Dec 2026 (section 8). The drone, the camera, the link and the server connection
+worked. The model on the server did not: it answered nonsense, so the drone only hovered. No move has been flown
+by the model yet.
 
 ## 1. How it fits together
 
@@ -35,6 +38,21 @@ is missing.
 
 Tello firmware: if the client says the drone would not start its video, update the firmware with the Tello
 phone app, once.
+
+A check flight, to see that the laptop and the drone talk to each other. No server and no tunnel: only the
+laptop's Wi-Fi on `TELLO-xxxxxx`. The drone takes off, climbs 1 m, turns a full circle in four quarter turns and
+lands, in about 30 seconds. Ctrl+C lands it early, and it lands by itself if a step fails.
+
+```
+python scripts\tello_check.py
+python scripts\tello_check.py 50      # a 50 cm climb, under a low ceiling
+```
+
+It prints the battery, and the height and heading after each step. The top of the climb is the height it hovers
+at after take-off plus the climb, so have about 2.7 m of ceiling for the full metre. It shows that the Wi-Fi
+link, the library, the drone's state messages and its moves work, that the height reading follows the climb, and
+which way the heading counts (it should go up by 90 with each quarter turn to the right). It does not test the
+camera or the server; the client checks the camera on the ground each time it starts.
 
 ## 3. The room
 
@@ -91,7 +109,12 @@ It prints the server's session, the room limits it was given, the size of one mo
 reach, and the battery. Read the reach line against your ceiling. If the tunnel dropped when the Wi-Fi changed,
 it says the server is not reachable: see section 7.
 
-Session names: `<date>_<room>_tello<nn>`, for example `1213_lab_tello01`. One name per server start.
+Then it sends the model one picture from the drone, on the ground, and prints `Model ok` with the move the model
+answered, or `*** MODEL NOT OK` with what it said. Do not take off on MODEL NOT OK: the server counts an answer
+that is not a move as a hold, so the drone would only hover (section 7). The check also warms the model up.
+
+Session names: `<date>_<room>_tello<nn>`, for example `1213_office_tello01`. One name per server start. No
+slashes and no spaces: `13/12/2026_office_tello01` becomes three nested folders.
 
 ## 5. The flight
 
@@ -113,8 +136,9 @@ Keys, no Enter needed. Click on the window first.
 
 1. `t`. The drone lifts off and hovers.
 2. `g`. One line per move: number, height, heading, what the model chose (and what was allowed, if different),
-   the command sent to the drone and its answer. One pass of the script is 5 minutes 35 seconds and then it
-   repeats.
+   the command sent to the drone and its answer. When the model's reply is not simply a move word the line ends
+   with `said: '...'`, and after five replies in a row with no move word in them a NOTE says so. One pass of the
+   script is 5 minutes 35 seconds and then it repeats.
 3. If it gets stuck or drifts: any key, nudge it back over the mark, `0`, then `g`. The script begins again from
    the top and the server logs it as a new run of the same session.
 4. The run ends by itself at 20% battery; the drone hovers and you land it with `l`. The battery level is on
@@ -174,6 +198,7 @@ anything_odd: ""
 | "sends no state" or "No video" | Windows Firewall: allow Python on public networks (section 2) |
 | a move answers `error ...` on most lines | the drone cannot see the floor well enough: more light, or a floor with more pattern |
 | the drone lands by itself | low battery. (A Tello left switched on without flying can also overheat and switch itself off: let it cool) |
+| `*** MODEL NOT OK` at start-up, or lines ending `said: '...'` with words that are not moves, or the model only ever holds | the model on the server is not working, not the drone. Seen 13 Dec: every answer was `cooper cooper cooper ...`. A healthy model answers one move word. Look at what the server printed while loading the model (a warning that weights were not initialised means the model and the library versions do not match), and at the library versions in the server's `flights/<session>/session.json`. On a rented machine `cloud/setup.sh` installs the exact versions the working flights used |
 | a NOTE that the heading counts anticlockwise | the fence has corrected itself; tell Claude before the heading labels of that session are used |
 
 ## 8. What has been tested and what has not
@@ -187,8 +212,28 @@ emergency key, a lost answer (the move is not repeated), the keep-alive, a serve
 scripts 61 and 63 read the session. The video reader was also run against a real H.264 stream over UDP, and the
 whole program was run from the keyboard against a simulated Tello on real UDP ports at the real pace.
 
-NOT tested: a real Tello. In particular: how long a real move takes, how well the drone holds position in your
-room, the Windows keyboard and firewall, and the second network connection.
+First real flight, 13 Dec 2026, 19:03, session `13/12/2026_office_tello01` (an office; 42 steps in 41 s, then
+the client stopped). What it showed:
+
+- Worked on a real Tello, on Windows: the connection, the drone's state, the video (960 x 720, pictures a few tens
+  of milliseconds old when sent), take-off, the height from the range sensor (0.66 to 0.79 m in the hover), the link to the
+  server (about 230 ms a frame), the timer handing over from the first task to the second, 42 seconds of holds
+  without the drone timing out, and Ctrl+C landing it.
+- The model answered ` cooper cooper cooper cooper cooper cooper` to 36 of 42 frames and other nonsense to the
+  rest. The server counted each as a hold. This is a fault of the model on that server, not of the drone or the
+  picture. Which machine it was and why is not known yet.
+- The client then stopped: it could not write one of those answers to the laptop log, because Windows' default
+  text encoding cannot hold every character. The drone kept hovering. Fixed the same evening (the log is utf-8
+  and can no longer stop a run), with the model check before take-off and the `said:` text added so that a
+  broken model is seen on the ground.
+- The Tello's own height figure (`h`) read 0.3 to 0.4 m while the range sensor read 0.7 to 0.8 m: the range
+  sensor is the one to use, as the client does.
+- Battery 92% to 87% in 41 s of hovering, about 7% a minute: roughly ten minutes from full to the 20% rule, if
+  it keeps falling at that rate.
+
+Still NOT tested on a real Tello: any move sent by the model or by a nudge key (how long one takes, how well
+the drone holds position in between), the fence, which way the heading counts, and the second network
+connection over a long flight.
 
 ## 9. What a Tello session holds, and what it does not
 
@@ -214,6 +259,7 @@ not pooled with them.
 | Frames and activations | the server's `flights/<session>/frames/`, `activations/` (in the archive) |
 | The laptop's log of every move, its answer and its duration, and every key you pressed | laptop `flights/<session>/tello_client_<time>.csv` |
 | The client's settings: picture shape, step sizes, library versions | laptop `flights/<session>/tello_client_<time>.json` |
+| The picture the model got at the first step of each run and every 30th after it | laptop `flights/<session>/tello_client_<time>_run<k>_<seq>.jpg` |
 | Pilot notes | laptop `flights/<session>/notes.yaml` |
 | Command scores | `results/<run>-command_scores/` |
 

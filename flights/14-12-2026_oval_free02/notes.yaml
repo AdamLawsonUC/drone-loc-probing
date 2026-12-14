@@ -1,0 +1,39 @@
+# Pilot notes for one session (docs/data_collection_protocol.md, section 11).
+# Written 14 Dec 2026 from the session's own log. "not recorded" = nobody wrote it down.
+session: 14-12-2026_oval_free02
+date: 2026-12-14
+local_time_start: "13:54"
+local_time_end: "14:09"
+site: "not recorded"            # the session name says oval; the flight two hours earlier was on a soccer field
+take_off_point: "not recorded"
+config: configs/flight_free_schedule.yaml    # no envelope; script version 5 (four direction tasks)
+code: 6c4fe35
+floor_m: 0                      # no software height or area limit on this flight
+dji_max_altitude_m: "not recorded"
+weather: "not recorded"
+wind: "not recorded (about 18 km/h was the pilot's figure for the 11:59 flight)"
+pilot: Adam Lawson
+network: "not recorded (laptop tunnel to a rented RTX 4090, Vast.ai instance 65729769)"
+round_trip_ms: "not recorded"   # phone-side number
+frame_age_at_reply_ms_median: 237            # from commands.csv (server side)
+frame_age_at_reply_ms_p95: 842               # still a poor link: 29 gaps of more than 2.5 s, the longest 18 s
+battery_start_pct: 97           # from the log
+battery_end_pct: 47             # from the log
+run_ended_by: "stick takeover (the last frame has the sticks in use); reason not recorded"
+takeovers: 1
+standard_pass: "two complete passes of version 5 (395 s each), then 111 s of a third, ended during alt_high"
+tasks_after_the_pass: ""
+what_the_model_did: >-
+  First full passes of version 5. Every direction task was answered with the right move on every frame: slide right
+  26 of 26, slide left 30 of 30, back 80 of 80, turn right 20 of 20. Back brought the drone home: 17.4 m out after
+  explore and 2.8 m after back in pass 1, 26.6 m and 13.5 m in pass 2. Height: asked for about 10 m it reached 15.6 m,
+  then held at 19.6 m, then 16.6 m; asked for about 15 m it climbed to 32 m, 28 m and 27 m; asked for about 5 m it
+  came down to 20.9 m and 8.7 m. Look around: always left. Camera tasks: tilt down only, never tilt up.
+height_on_ground_after_landing_m: "not recorded"
+anything_odd: >-
+  One run of 906 s with no restart, although 34 requests never reached the server and 20 frames were too old to act
+  on. The server ran code without the new failure limit, so the app that flew this was probably the rebuilt one
+  (10 failed requests); to confirm with the pilot.
+frames: 803
+activation_files: 803
+archive: "C:\\Dev\\dlp-cloud-20261214-032401.tgz"

@@ -1,0 +1,50 @@
+{
+  "client": "tello-client 1 (13 Dec 2026)",
+  "started": "2026-12-13T19:03:07",
+  "server": "http://localhost:8765",
+  "session": "13/12/2026_office_tello01",
+  "model": "qwen2.5-vl-7b",
+  "envelope": {
+    "floor_m": 0.5,
+    "ceiling_m": 2.2,
+    "max_site_floor_m": 0.5,
+    "max_vertical_mps": 0.2,
+    "max_horizontal_mps": 0.2,
+    "yaw_rate_dps": 20,
+    "gimbal_step_deg": 0,
+    "geofence_radius_m": 1.5,
+    "min_battery_pct": 20,
+    "command_rate_hz": 1.0,
+    "hold_on_stale_s": 3.0
+  },
+  "steps": {
+    "vertical_cm": 20,
+    "horizontal_cm": 20,
+    "turn_deg": 20
+  },
+  "picture": {
+    "aspect": "16:9",
+    "width": 640,
+    "jpeg_quality": 80
+  },
+  "settle_s": 0.4,
+  "period_s": 1.0,
+  "versions": {
+    "djitellopy": "2.5.0",
+    "av": "19.0.2",
+    "pillow": "12.2.0",
+    "numpy": "2.4.4",
+    "requests": "2.34.2"
+  },
+  "tello_ip": "192.168.10.1",
+  "frame_from_drone": [
+    960,
+    720
+  ],
+  "frame_sent": [
+    640,
+    360
+  ],
+  "python": "3.14.3",
+  "command": "scripts\\81_tello_client.py"
+}

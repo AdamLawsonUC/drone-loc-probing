@@ -54,6 +54,13 @@ Produces, on the laptop, in flights/<session>/ (the server writes its own files 
                              the command sent to the drone, its answer and how long it took, round trip, battery
   tello_client_<time>.json   the settings of this run of the client: picture shape, step sizes, library versions,
                              the server's envelope
+  tello_client_<time>_run<k>_<seq>.jpg   the picture sent at the first step of each run and every 30th after it
+                             (--keep-every), exactly as the model got it, so it can be looked at without the server
+
+The model's answer. The server takes the first move word in the model's reply and counts a reply with none as a
+hold. When the reply is not simply a move word, the line on the screen shows what the model said. After five
+replies in a row with no move word at all, a NOTE says so: a healthy model answers with one word, so that points
+at the server (the model did not load properly), not at the drone.
 """
 from __future__ import annotations
 
@@ -66,6 +73,7 @@ import logging
 import math
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -73,13 +81,14 @@ from pathlib import Path
 from typing import Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENT_VERSION = "tello-client 1 (13 Dec 2026)"
+CLIENT_VERSION = "tello-client 2 (13 Dec 2026)"
 
 TELLO_MIN_STEP_CM = 20          # the smallest distance a Tello accepts
 TELLO_MAX_STEP_CM = 100         # nothing in a room needs more in one move
 MAX_FAILURES = 3                # failed pictures or requests in a row before the run ends
 FRAME_MAX_AGE_S = 1.0           # a picture older than this is not sent
 KEEPALIVE_S = 5.0               # a Tello lands by itself after 15 s without a command
+NO_MOVE_WARN = 5                # answers in a row with no move word in them before the pilot is told
 LOG_FIELDS = ["time", "run", "seq", "run_t", "rel_alt", "alt_method", "yaw", "battery_pct", "task_id", "chosen",
               "action", "command", "reply", "move_s", "rtt_ms", "server_ms", "frame_age_ms", "est_north_m",
               "est_east_m", "home_dist_m", "note", "raw_text", "tof_cm", "h_cm", "body_pitch", "body_roll"]
@@ -149,6 +158,15 @@ def encode_frame(rgb, aspect: str = "16:9", width: int = 640, quality: int = 80)
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=quality)
     return buf.getvalue(), img.size[0], img.size[1]
+
+
+def reply_kind(raw: str, vocab: list) -> str:
+    """"word" if the model's reply is one move word and nothing else, "has_word" if a move word is in it somewhere
+    (the server takes the first), "none" if there is no move word in it (the server then holds)."""
+    text = re.sub(r"[\s\-]+", "_", str(raw).lower().strip()).strip("._!?\"'")
+    if text in vocab:
+        return "word"
+    return "has_word" if any(re.search(rf"(?<![a-z]){re.escape(a)}(?![a-z])", text) for a in vocab) else "none"
 
 
 class Odometer:
@@ -350,7 +368,7 @@ class Cockpit:
     def __init__(self, link: Link, video, server: FlightServer, health: dict, log_dir: Path, *,
                  aspect: str = "16:9", width: int = 640, quality: int = 80, settle_s: float = 0.4,
                  min_period_s: float = 0.5, move_timeout_s: int = 7,
-                 run_clock: Optional[Callable[[], float]] = None,
+                 run_clock: Optional[Callable[[], float]] = None, keep_every: int = 30,
                  say: Callable[[str], None] = print, extra: Optional[dict] = None):
         self.link, self.video, self.server, self.health = link, video, server, health
         self.env = health["envelope"]
@@ -363,7 +381,10 @@ class Cockpit:
         self.margin = 2.0 * self.steps["vertical_cm"] / 100.0 + 0.1      # two steps past a limit ends the run
         self.min_battery = int(math.ceil(float(self.env.get("min_battery_pct", 20) or 20)))
         self.run_clock = run_clock
-        self.say = say
+        self._say = say
+        self.keep_every = int(keep_every)              # a picture is kept on the laptop every so many steps
+        self.vocab = [str(a) for a in (health.get("action_vocab") or [])]
+        self.log_failed = False
         self.odo = Odometer()
         self.jobs: "queue.Queue[tuple]" = queue.Queue()
         self.stop_run = threading.Event()
@@ -380,18 +401,32 @@ class Cockpit:
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f"tello_client_{stamp}.csv"
-        with self.log_path.open("w", newline="") as f:
+        # utf-8, said outright: the model's reply is logged as it came, and Windows' own default encoding cannot
+        # write every character a model can produce (that ended the first Tello run, 13 Dec 2026)
+        with self.log_path.open("w", newline="", encoding="utf-8") as f:
             csv.writer(f).writerow(LOG_FIELDS)
         settings = {"client": CLIENT_VERSION, "started": dt.datetime.now().isoformat(timespec="seconds"),
                     "server": server.base, "session": health.get("session"), "model": health.get("model"),
                     "envelope": self.env, "steps": self.steps, "picture": {"aspect": aspect, "width": width,
                                                                           "jpeg_quality": quality},
                     "settle_s": settle_s, "period_s": self.period, **(extra or {})}
-        (log_dir / f"tello_client_{stamp}.json").write_text(json.dumps(settings, indent=2))
+        (log_dir / f"tello_client_{stamp}.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
         self.keeper = threading.Thread(target=self._keep_alive, daemon=True)
         self.keeper.start()
+
+    def say(self, text: str) -> None:
+        """Print a line. A character the console cannot show must never stop anything."""
+        try:
+            self._say(text)
+        except UnicodeEncodeError:
+            try:
+                self._say(text.encode("ascii", "backslashreplace").decode("ascii"))
+            except Exception:
+                pass
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ the pilot
     def key(self, ch: str) -> None:
@@ -407,8 +442,8 @@ class Cockpit:
         if self.model_flying or self.run_pending:  # any key is a takeover, as a stick is on the Mini 3
             self.stop_run.set()
             self._drain()                          # nothing queued earlier may start after a takeover
-            self._log_event(f"pilot:takeover:{ch!r}")
             self.say("Model stopped. The drone is hovering and is yours.")
+            self._log_event(f"pilot:takeover:{ch!r}")
             if ch.lower() != "l":
                 return
         ch = ch.lower()
@@ -485,7 +520,11 @@ class Cockpit:
                 elif job[0] == "run":
                     self._run()
             except Exception as e:                       # the worker must outlive any one job
-                self.say(f"Problem: {e}")
+                self.model_flying = False
+                self.say(f"\aProblem: {e}")
+                if job[0] == "run":
+                    self.say("The model's run has stopped because of it. If the drone is in the air it is hovering "
+                             "and is yours: g starts the script again, l lands.")
                 self._log_event(f"error:{e}")
 
     def _keep_alive(self) -> None:
@@ -621,6 +660,7 @@ class Cockpit:
         start = time.time()
         clock = self.run_clock or (lambda: time.time() - start)
         seq, failures, low, last_task, ended = 0, 0, 0, "", "stopped by the pilot"
+        no_word, warned = 0, False                     # replies in a row with no move word in them
         try:
             while not self.stop_run.is_set():
                 loop_start = time.time()
@@ -656,6 +696,12 @@ class Cockpit:
                     row["note"] = "no_frame" if alt is not None else "no_height"
                 else:
                     jpeg, w, h = encode_frame(frame, self.aspect, self.width, self.quality)
+                    if self.keep_every > 0 and (seq - 1) % self.keep_every == 0:
+                        try:
+                            name = f"{self.log_path.stem}_run{self.run_index}_{seq:04d}.jpg"
+                            (self.log_path.parent / name).write_bytes(jpeg)
+                        except OSError:
+                            pass
                     run_t = clock()
                     row.update({"run_t": round(run_t, 2), "frame_age_ms": round((capture - when) * 1000)})
                     tel = {"ts": capture + self.clock_offset, "t_client_ms": int(capture * 1000), "run_t": run_t,
@@ -679,6 +725,10 @@ class Cockpit:
                                     "action": reply.get("action", "hold"), "rtt_ms": round(rtt),
                                     "server_ms": reply.get("server_ms"), "note": reply.get("note", ""),
                                     "raw_text": str(reply.get("raw_text", "")).replace("\n", " ")})
+                        kind = reply_kind(row["raw_text"], self.vocab) if self.vocab and "raw_text" in reply else "word"
+                        if kind != "word":
+                            row["said"] = row["raw_text"].strip()[:40]
+                        no_word = no_word + 1 if kind == "none" else 0
                         cmd, direction, metres = command_for(reply, self.steps)
                         if reply.get("gimbal_delta_deg"):
                             row["note"] = (row["note"] + " no_gimbal").strip()
@@ -707,7 +757,14 @@ class Cockpit:
                 self.say(f"#{seq:<4d} {alt if alt is not None else float('nan'):5.2f} m  hdg {state.get('yaw', '?')!s:>4}  "
                          f"{shown:<18s} {row.get('command', ''):<11s} {row.get('reply', ''):<8s} "
                          f"rtt {row.get('rtt_ms', '-')} ms  bat {bat}%"
-                         + (f"  [{row['note']}]" if row.get("note") else ""))
+                         + (f"  [{row['note']}]" if row.get("note") else "")
+                         + (f"  said: {row['said']!r}" if row.get("said") else ""))
+                if no_word >= NO_MOVE_WARN and not warned:
+                    warned = True
+                    self._log_event(f"no_move_word_in_{no_word}_replies")
+                    self.say(f"\aNOTE: the model's last {no_word} answers had no move word in them (latest: "
+                             f"{row.get('said', '')!r}). The server counts each as a hold. A healthy model answers "
+                             f"with one word, so this points at the server, not the drone. Any key stops the run.")
                 if failures >= MAX_FAILURES:
                     ended = f"three failures in a row ({row.get('note', '')})"
                     break
@@ -724,9 +781,15 @@ class Cockpit:
 
     # ------------------------------------------------------------------ the log
     def _log(self, row: dict) -> None:
+        """One row to the laptop log. Whatever goes wrong here, the flight goes on: it is said once on the screen."""
         row = {"time": dt.datetime.now().isoformat(timespec="milliseconds"), **row}
-        with self.log_path.open("a", newline="") as f:
-            csv.writer(f).writerow([row.get(k, "") if row.get(k) is not None else "" for k in LOG_FIELDS])
+        try:
+            with self.log_path.open("a", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerow([row.get(k, "") if row.get(k) is not None else "" for k in LOG_FIELDS])
+        except Exception as e:
+            if not self.log_failed:
+                self.log_failed = True
+                self.say(f"NOTE: the laptop log could not be written ({e}). The flight goes on; the server's log is complete.")
 
     def _log_event(self, note: str) -> None:
         s = self.link.state()
@@ -781,6 +844,20 @@ class Keys:
 
 
 # ----------------------------------------------------------------------------------------------- start-up
+def model_check(server: FlightServer, jpeg: bytes, state: dict, vocab: list, extra: Optional[dict] = None):
+    """One picture to the model before take-off: (the model answered with a move word, what it said, round trip
+    in ms). It warms the model up, and it catches a model that did not load properly on the server, which answers
+    with nonsense that the server would count as hold after hold. The frame is logged by the server as a ground
+    frame (flying and sticks false, preflight true, seq 0), which scripts 61 and 63 leave out."""
+    alt, src = height_m(state)
+    tel = {"seq": 0, "run_t": 0.0, "rel_alt": round(alt, 2) if alt is not None else 0.0, "alt_method": src,
+           "yaw": state.get("yaw"), "flying": False, "sticks": False, "preflight": True, "platform": "tello",
+           "envelope": "tello_indoor", "battery_pct": state.get("bat"), **(extra or {})}
+    reply, rtt = server.act(jpeg, tel, timeout=60.0)
+    raw = str(reply.get("raw_text", ""))
+    return reply_kind(raw, vocab) != "none", raw, rtt
+
+
 def envelope_problem(env: dict, max_ceiling_m: float, max_radius_m: float) -> str:
     """Why the server's envelope is not one to fly a Tello in a room with, or ""."""
     try:
@@ -812,6 +889,8 @@ def main() -> None:
     ap.add_argument("--width", type=int, default=640, help="picture width sent to the server, as the phone app")
     ap.add_argument("--quality", type=int, default=80, help="JPEG quality, as the phone app")
     ap.add_argument("--settle-s", type=float, default=0.4, help="pause after a move before the next picture")
+    ap.add_argument("--keep-every", type=int, default=30,
+                    help="keep the picture sent at the first step of a run and every this many steps after (0: none)")
     ap.add_argument("--max-ceiling-m", type=float, default=3.5, help="refuse a server whose ceiling is above this")
     ap.add_argument("--max-radius-m", type=float, default=5.0, help="refuse a server whose fence is wider than this")
     ap.add_argument("--token", default=os.environ.get("FLIGHT_TOKEN", ""), help="if the server was started with one")
@@ -832,6 +911,9 @@ def main() -> None:
     steps = step_sizes(env)
     print(f"Server ok: policy {health.get('model')}, session {health.get('session')}, "
           f"{health.get('n_tasks')} timed task(s).")
+    if any(c in str(health.get("session")) for c in "/\\ "):
+        print("NOTE: the session name has a slash or a space in it, so its files sit in nested folders. "
+              "Next time name it like 1213_office_tello01.")
     print(f"Room limits from the server: height {env['floor_m']} to {env['ceiling_m']} m, "
           f"travel within {env.get('geofence_radius_m', '-')} m of the take-off mark.")
     print(f"One move: {steps['vertical_cm']} cm up or down, {steps['horizontal_cm']} cm over the floor, "
@@ -866,8 +948,25 @@ def main() -> None:
             versions[name] = "?"
     print(f"Camera ok: {frame.shape[1]} x {frame.shape[0]} from the drone, {w} x {h} to the server ({args.aspect}).")
 
+    # 3. the model, on one picture from the drone, before anything flies
+    vocab = [str(a) for a in (health.get("action_vocab") or [])]
+    if vocab and str(health.get("model")) not in ("dry-run",):
+        try:
+            ok, raw, rtt = model_check(server, _jpeg, link.state(), vocab,
+                                       {"frame_w": w, "frame_h": h, "frame_crop": args.aspect})
+            shown = raw.strip().encode("ascii", "backslashreplace").decode("ascii")[:60]
+            if ok:
+                print(f"Model ok: it answered {shown!r} to a picture from the drone ({rtt:.0f} ms).")
+            else:
+                print(f"\a*** MODEL NOT OK: it answered {shown!r} to a picture from the drone. That is not a move.\n"
+                      f"*** The server counts such answers as hold, so the drone would only hover. The model on the\n"
+                      f"*** server is not working properly. Fix the server, then start this client again.")
+        except Exception as e:
+            print(f"Model check failed: {e}")
+
     cockpit = Cockpit(link, video, server, health, args.flights / str(health.get("session") or "tello"),
                       aspect=args.aspect, width=args.width, quality=args.quality, settle_s=args.settle_s,
+                      keep_every=args.keep_every,
                       extra={"versions": versions, "tello_ip": args.tello_ip,
                              "frame_from_drone": [int(frame.shape[1]), int(frame.shape[0])], "frame_sent": [w, h],
                              "python": sys.version.split()[0], "command": " ".join(sys.argv)})

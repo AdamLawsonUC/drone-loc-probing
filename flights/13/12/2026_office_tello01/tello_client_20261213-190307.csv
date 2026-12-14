@@ -1,0 +1,45 @@
+time,run,seq,run_t,rel_alt,alt_method,yaw,battery_pct,task_id,chosen,action,command,reply,move_s,rtt_ms,server_ms,frame_age_ms,est_north_m,est_east_m,home_dist_m,note,raw_text,tof_cm,h_cm,body_pitch,body_roll
+2026-12-13T19:03:16.233,0,,,0.73,tof,0,92,,,,,,,,,,0.0,0.0,0.0,takeoff:ok,,73,30,,
+2026-12-13T19:03:17.666,1,1,0.01,0.73,tof,0,92,alt_mid,hold,hold,,,,681,587.7,22,0.0,0.0,0.0,, parsing reflection Marvel broker—the-$,73,30,0,0
+2026-12-13T19:03:18.208,1,2,1.02,0.75,tof,0,92,alt_mid,hold,hold,,,,221,176.5,27,0.0,0.0,0.0,,-$-$-$—the—the cooper,75,30,0,0
+2026-12-13T19:03:19.299,1,3,2.03,0.75,tof,0,92,alt_mid,hold,hold,,,,301,183.8,4,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,75,40,0,0
+2026-12-13T19:03:20.237,1,4,3.04,0.71,tof,0,92,alt_mid,hold,hold,,,,229,185.5,19,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,71,30,0,0
+2026-12-13T19:03:21.256,1,5,4.06,0.69,tof,0,92,alt_mid,hold,hold,,,,229,186.4,31,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,69,30,1,0
+2026-12-13T19:03:22.256,1,6,5.06,0.7,tof,0,92,alt_mid,hold,hold,,,,229,185.7,7,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,70,30,1,0
+2026-12-13T19:03:23.277,1,7,6.07,0.66,tof,0,92,alt_mid,hold,hold,,,,240,195.8,12,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,66,30,1,0
+2026-12-13T19:03:24.275,1,8,7.08,0.72,tof,0,92,alt_mid,hold,hold,,,,222,180.0,26,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,72,30,0,0
+2026-12-13T19:03:25.296,1,9,8.1,0.78,tof,0,92,alt_mid,hold,hold,,,,229,185.2,32,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,78,30,0,0
+2026-12-13T19:03:26.306,1,10,9.11,0.78,tof,0,92,alt_mid,hold,hold,,,,230,185.9,4,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,78,40,0,0
+2026-12-13T19:03:27.313,1,11,10.11,0.76,tof,0,92,alt_mid,hold,hold,,,,231,185.6,21,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,76,30,0,0
+2026-12-13T19:03:28.322,1,12,11.12,0.77,tof,0,92,alt_mid,hold,hold,,,,228,185.1,38,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:29.335,1,13,12.14,0.77,tof,0,92,alt_mid,hold,hold,,,,227,185.4,21,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:30.345,1,14,13.15,0.78,tof,0,92,alt_mid,hold,hold,,,,228,186.2,29,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,78,40,0,0
+2026-12-13T19:03:31.377,1,15,14.16,0.76,tof,0,91,alt_mid,hold,hold,,,,245,201.2,13,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,76,30,0,0
+2026-12-13T19:03:32.373,1,16,15.17,0.74,tof,0,91,alt_mid,hold,hold,,,,238,194.7,15,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,74,30,0,0
+2026-12-13T19:03:33.389,1,17,16.18,0.76,tof,0,91,alt_mid,hold,hold,,,,239,197.7,29,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,76,30,0,0
+2026-12-13T19:03:34.393,1,18,17.19,0.77,tof,0,91,alt_mid,hold,hold,,,,228,185.1,3,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:35.415,1,19,18.2,0.77,tof,0,90,alt_mid,hold,hold,,,,245,197.6,12,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:36.416,1,20,19.22,0.78,tof,0,90,alt_mid,hold,hold,,,,228,185.1,29,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,78,30,0,0
+2026-12-13T19:03:37.433,1,21,20.23,0.77,tof,0,90,alt_mid,hold,hold,,,,238,197.8,6,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:38.449,1,22,21.24,0.75,tof,0,90,alt_mid,hold,hold,,,,237,195.4,16,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,75,40,0,0
+2026-12-13T19:03:39.459,1,23,22.25,0.75,tof,0,90,alt_mid,hold,hold,,,,239,196.5,23,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,75,30,0,0
+2026-12-13T19:03:40.454,1,24,23.25,0.77,tof,0,89,alt_mid,hold,hold,,,,232,189.1,3,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:41.463,1,25,24.26,0.76,tof,0,89,alt_mid,hold,hold,,,,231,187.1,12,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,76,40,0,0
+2026-12-13T19:03:42.470,1,26,25.27,0.75,tof,0,89,alt_mid,hold,hold,,,,226,185.8,56,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,75,30,1,0
+2026-12-13T19:03:43.495,1,27,26.29,0.74,tof,0,89,alt_mid,hold,hold,,,,240,197.6,8,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,74,30,0,0
+2026-12-13T19:03:44.498,1,28,27.3,0.74,tof,0,89,alt_mid,hold,hold,,,,225,182.9,115,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,74,30,0,0
+2026-12-13T19:03:45.509,1,29,28.31,0.75,tof,0,88,alt_mid,hold,hold,,,,230,185.5,25,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,75,30,0,0
+2026-12-13T19:03:46.519,1,30,29.32,0.79,tof,0,88,alt_mid,hold,hold,,,,227,185.4,8,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,79,40,0,0
+2026-12-13T19:03:47.538,1,31,30.33,0.78,tof,0,88,alt_mid,hold,hold,,,,239,197.9,50,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,78,40,0,0
+2026-12-13T19:03:48.556,1,32,31.34,0.75,tof,0,88,alt_mid,hold,hold,,,,244,200.8,25,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,75,40,0,0
+2026-12-13T19:03:49.559,1,33,32.35,0.73,tof,0,88,alt_mid,hold,hold,,,,241,199.6,30,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,73,30,0,0
+2026-12-13T19:03:50.572,1,34,33.36,0.76,tof,0,88,alt_mid,hold,hold,,,,243,200.3,8,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,76,30,0,0
+2026-12-13T19:03:51.585,1,35,34.37,0.78,tof,0,88,alt_mid,hold,hold,,,,240,197.9,14,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,78,40,0,0
+2026-12-13T19:03:52.576,1,36,35.38,0.79,tof,0,88,alt_mid,hold,hold,,,,231,187.8,22,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,79,40,0,0
+2026-12-13T19:03:53.582,1,37,36.38,0.79,tof,0,87,alt_mid,hold,hold,,,,228,187.5,34,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,79,40,0,0
+2026-12-13T19:03:54.599,1,38,37.4,0.77,tof,0,87,alt_mid,hold,hold,,,,232,187.5,10,0.0,0.0,0.0,, cooper cooper cooper cooper cooper cooper,77,40,0,0
+2026-12-13T19:03:55.614,1,39,38.41,0.78,tof,0,87,alt_mid,hold,hold,,,,239,196.1,13,0.0,0.0,0.0,, cooper cooper cooper Ted Tedduction,78,40,0,0
+2026-12-13T19:03:56.626,1,40,39.42,0.77,tof,0,87,alt_mid,hold,hold,,,,237,195.9,25,0.0,0.0,0.0,, Ted satisfaction Tedandra momentum photographs,77,40,0,0
+2026-12-13T19:03:57.633,1,41,40.42,0.71,tof,0,87,look_around,hold,hold,,,,241,198.2,4,0.0,0.0,0.0,, Tedclusions Ted Tedclusions[/,71,30,0,0
+2026-12-13T19:03:58.646,1,42,41.44,0.75,tof,0,87,look_around,hold,hold,,,,239,198.0,18,0.0,0.0,0.0,, Mens Ted Ted Ted Ted Ted,75,30,0,0
+2026-12-13T19:03:59.649,1,,,0.75,tof,0,87,,,,,,,,,,0.0,0.0,0.0,error:'charmap' codec can't encode characters in position 104-105: character maps to <undefined>,,75,40,,

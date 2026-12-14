@@ -1,0 +1,42 @@
+# Pilot notes for one session (docs/data_collection_protocol.md, section 11).
+# Written 14 Dec 2026 from what Adam said in chat and from the session's own log. "not recorded" = nobody wrote it down.
+session: 1214_oval_free01
+recorded_session_name: "14/12/2026_oval_free01"   # as typed at the server; the slashes made nested folders, and the
+                                                  # folder was moved to flights/1214_oval_free01 before packing.
+                                                  # session.json still holds the typed name
+date: 2026-12-14
+local_time_start: "11:59"
+local_time_end: "12:06"
+site: "soccer field"             # the pilot's word on 14 Dec; the session name says oval. Whether it is the same
+                                # place as the 12 Dec flights is not confirmed
+take_off_point: "not recorded"
+config: configs/flight_free_schedule.yaml    # no envelope; script version 5 (four direction tasks), first flight with it
+code: 6c4fe35
+floor_m: 0                      # no software height or area limit on this flight
+dji_max_altitude_m: "not recorded"
+weather: "not recorded"
+wind: "about 18 km/h (pilot's figure)"
+pilot: Adam Lawson
+network: "uni Wi-Fi, laptop tunnel to a rented RTX 4090 (Vast.ai instance 65729769)"
+round_trip_ms: "not recorded"   # phone-side number
+frame_age_at_reply_ms_median: 243            # from commands.csv (server side)
+frame_age_at_reply_ms_p95: 2214              # the link was slow: 1 reply in 20 took over 2 s, the worst 11 s
+battery_start_pct: 69           # from the log
+battery_end_pct: 52             # from the log
+run_ended_by: "link: three failed requests in a row, twice (app build v4.1)"
+takeovers: 0                    # not recorded; both runs were ended by the app, not by a stick
+standard_pass: "not completed. Run 1: 153 s, ended during slide_left. Run 2: 92 s, ended during alt_high"
+tasks_after_the_pass: ""
+what_the_model_did: >-
+  Run 1: asked for about 10 m it climbed from 2.5 to 19.6 m; asked for about 15 m it climbed to 32.6 m. Look around:
+  turned left. Slide right and slide left (new in version 5): the right move on every frame that reached the server
+  (4 of 4 and 9 of 9). Back and turn right were not reached. Run 2: climbed to 11.9 m for about 10 m, turned left,
+  tilted the camera down, and was climbing for about 15 m when the run ended at 14.7 m.
+height_on_ground_after_landing_m: "not recorded"
+anything_odd: >-
+  Bad link for the whole flight. Ten gaps of more than 2.5 s between frames, 14 requests never reached the server,
+  some arrived late and out of order, 8 frames were too old to act on (stale_frame). The server itself was steady
+  at 120 ms a frame. Start was pressed twice.
+frames: 190
+activation_files: 190
+archive: "C:\\Dev\\dlp-cloud-20261214-014843.tgz"

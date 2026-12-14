@@ -22,6 +22,12 @@ What it checks
     second g begins the script from the top as a new run; l lands; E cuts the motors
   - a move whose answer is lost is not sent again; a run of holds keeps the drone awake; a server that goes
     away ends the run with the drone hovering
+  - the model check before take-off passes a model that answers with a move, fails one that answers with nonsense,
+    and its ground frame is left out by scripts 61 and 63
+  - the model's reply, whatever it is: a reply in another script (Chinese) is logged and the run goes on, also
+    on a machine whose default text encoding cannot write it (the crash of 13 Dec 2026); a model that answers
+    with nonsense is shown on the screen and the pilot is told after five such answers
+  - a picture is kept on the laptop at the first step of each run and every 30th after it
   - the client refuses a server started with an outdoor config
   - scripts 61 and 63 read the session: height is marked as coming from the range sensor, there is no camera
     pitch and no GPS position, and the height, turning and steering tasks are marked
@@ -68,6 +74,8 @@ HEIGHT_BIAS = 1.3          # the stand-in believes it is this many times higher 
 REAL_CEILING_M = 2.9       # the simulated room: the drone must never get here
 STEP_S = 1.5               # simulated seconds per step: what a Tello move takes
 SAID = []                  # everything the client printed, shown if the test stalls
+NOT_LATIN = "\u4fdd\u6301"   # a reply that Windows' default text encoding cannot write (the crash of 13 Dec 2026)
+GARBAGE = " cooper cooper cooper cooper cooper cooper"     # what a model that did not load properly said that day
 
 
 # ----------------------------------------------------------------------------------------------- stand-ins
@@ -100,7 +108,7 @@ class StandInModel:
             return "back", None
         if "straight ahead" in task or "explore" in task:
             return "forward", None
-        return "hold", None
+        return NOT_LATIN, None                           # "hold", in Chinese: the server counts it as a hold
 
 
 class OneMove:
@@ -253,6 +261,42 @@ class Clock:
 def steps_of(log_path, run):
     df = pd.read_csv(log_path)
     return df[(df.run == run) & df.seq.notna()]
+
+
+def plain_text_check():
+    """The laptop log and the screen must survive a reply that the machine's default text encoding cannot write.
+    Run in a separate Python set to plain ASCII, which is stricter than Windows; on Windows itself the main test
+    already runs with the default that failed."""
+    import os
+    import subprocess
+    code = f'''
+import importlib.util, sys, tempfile, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("tello_client", r"{ROOT / "scripts" / "81_tello_client.py"}")
+tc = importlib.util.module_from_spec(spec); spec.loader.exec_module(tc)
+class Link:
+    flying, busy, last_send = False, False, time.time()
+    def state(self): return {{"tof": 75, "h": 40, "yaw": 0, "bat": 90}}
+class Video:
+    def latest(self): return None, 0, 0.0
+class Server:
+    base = "http://test"
+health = {{"session": "x", "model": "m", "action_vocab": ["hold", "climb"],
+          "envelope": {{"floor_m": 0.5, "ceiling_m": 2.2, "max_vertical_mps": 0.2, "command_rate_hz": 1.0}}}}
+d = Path(tempfile.mkdtemp())
+pit = tc.Cockpit(Link(), Video(), Server(), health, d)
+text = "\\u4fdd\\u6301 \\u2014 cooper"
+pit._log({{"run": 1, "seq": 1, "action": "hold", "raw_text": text}})
+pit._log({{"run": 1, "seq": 2, "action": "hold", "raw_text": "hold"}})
+pit.say("the model said " + text)
+rows = pit.log_path.read_text(encoding="utf-8").splitlines()
+assert len(rows) == 3 and text in rows[1] and rows[2].count("hold") == 2, rows
+print("PLAIN_TEXT_OK")
+'''
+    env = {**os.environ, "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "LC_ALL": "C", "LANG": "C"}
+    env.pop("PYTHONIOENCODING", None)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120)
+    assert "PLAIN_TEXT_OK" in out.stdout, f"a reply in another script broke the laptop log or the screen:\n{out.stderr[-1500:]}"
 
 
 def udp_video_check():
@@ -443,6 +487,10 @@ def main():
     assert cmds.note.fillna("").str.contains("at_fence").any(), "forward and explore should have met the fence"
     assert abs(cockpit.odo.north - sim.north) < 1e-6 and abs(cockpit.odo.east - sim.east) < 1e-6
     assert any("was blocked" in s for s in model.seen), "the model was never told the fence had stopped it"
+    held = pd.read_csv(cockpit.log_path, encoding="utf-8")
+    held = held[(held.run == 1) & (held.task_id == "hold")]
+    assert len(held) >= 3 and set(held.raw_text) == {NOT_LATIN} and set(held.action) == {"hold"}, held.raw_text.tolist()
+    assert first.seq.max() > held.seq.max(), "the run stopped at a reply it could not write down"
 
     # ---------------------------------------------------------------- the pilot's keys
     before = (sim.north, sim.east, sim.alt, sim.yaw)
@@ -480,6 +528,16 @@ def main():
     tasks = pd.read_csv(tmp / "smoke_tello01" / "prompts.csv")
     assert tasks.run.max() == 2 and set(tasks.source) == {"schedule"}
     assert "land" in sim.received and sim.alt == 0.0
+
+    # ---------------------------------------------------------------- the model check before take-off
+    # One picture on the ground. A model that answers with a move passes; scripts 61 and 63 must leave the frame out
+    # (checked further down: the manifest has exactly the frames flown).
+    jpeg, _w, _h = tc.encode_frame(FakeVideo().frame)
+    ok, raw, _rtt = tc.model_check(flight, jpeg, link.state(), health["action_vocab"])
+    assert ok and raw in health["action_vocab"], (ok, raw)
+    after = pd.read_csv(tmp / "smoke_tello01" / "commands.csv")
+    last = json.loads(after.telemetry_json.iloc[-1])
+    assert len(after) == len(cmds) + 1 and last["preflight"] and not last["flying"] and not last["sticks"] and last["seq"] == 0
 
     # ---------------------------------------------------------------- a model that only climbs, then only goes forward
     web.should_exit = True
@@ -531,6 +589,33 @@ def main():
     sim.yaw_reported_sign = 1
     sim.yaw = 0.0
     sim.push_state()
+
+    # ---------------------------------------------------------------- a model that answers with nonsense
+    # On 13 Dec 2026 the model on the server answered " cooper cooper cooper ..." to every frame. The server counts
+    # that as a hold, so the drone just hovered. The pilot has to be shown what the model said, and told.
+    srv = fs.Server(OneMove(GARBAGE), copy.deepcopy(cfg), "smoke_tello_garbage")
+    url, w5 = serve(srv)
+    ok, raw, _rtt = tc.model_check(tc.FlightServer(url), jpeg, link.state(), health["action_vocab"])
+    assert not ok and raw == GARBAGE, (ok, raw)          # caught on the ground, before any take-off
+    pit = tc.Cockpit(link, FakeVideo(), tc.FlightServer(url), srv.health(), tmp / "laptop" / "garbage", settle_s=0.0,
+                     min_period_s=0.0, move_timeout_s=1, run_clock=Clock(), say=said.append)
+    pit.key("t")
+    wait(lambda: link.flying, "take-off")
+    n_moves, n_said = len(sim.moves()), len(SAID)
+    pit.key("g")
+    wait(lambda: len(steps_of(pit.log_path, 1)) >= 12, "twelve steps of nonsense", 60)
+    assert pit.model_flying, "nonsense from the model is the pilot's call, not a reason to end the run"
+    pit.key("l")
+    wait(lambda: not sim.flying and not link.flying and not pit.model_flying, "the landing")
+    new = SAID[n_said:]
+    notes = [s for s in new if "no move word" in s]
+    assert len(notes) == 1 and "cooper" in notes[0] and "points at the server" in notes[0], notes
+    assert sum("said: ' cooper cooper" in s or "said: 'cooper cooper" in s for s in new) >= 12, new[:6]
+    assert len(sim.moves()) == n_moves, "the drone was sent a move on a nonsense answer"
+    garbage = pd.read_csv(pit.log_path, encoding="utf-8")
+    assert garbage.note.fillna("").str.contains("no_move_word_in_5_replies").sum() == 1
+    assert set(garbage[garbage.seq.notna()].raw_text) == {GARBAGE.strip()} or set(garbage[garbage.seq.notna()].raw_text) == {GARBAGE}
+    w5.should_exit = True
 
     # ---------------------------------------------------------------- holds keep the drone awake; a lost server ends the run
     tc.KEEPALIVE_S = 0.15
@@ -608,6 +693,9 @@ def main():
     settings = json.loads(next((tmp / "laptop" / "smoke_tello01").glob("tello_client_*.json")).read_text())
     assert settings["steps"] == {"vertical_cm": 20, "horizontal_cm": 20, "turn_deg": 20}
     assert settings["picture"] == {"aspect": "16:9", "width": 640, "jpeg_quality": 80}
+    kept = sorted((tmp / "laptop" / "smoke_tello01").glob("tello_client_*_run1_*.jpg"))
+    assert [k.stem.split("_")[-1] for k in kept[:3]] == ["0001", "0031", "0061"], [k.name for k in kept]
+    assert Image.open(kept[0]).size == (640, 360) and len(list((tmp / "laptop" / "smoke_tello01").glob("*_run2_0001.jpg"))) == 1
     events = pd.read_csv(cockpit.log_path).note.fillna("")
     for needed in ("takeoff:ok", "pilot:takeover", "pilot:forward 20:ok", "pilot:zero_position", "run_end:", "land:"):
         assert events.str.contains(needed, regex=False).any(), f"the laptop log has no {needed}"
@@ -615,6 +703,7 @@ def main():
     assert not sim.crashed, sim.crashed
     assert env["ceiling_m"] + 0.2 + 0.5 <= REAL_CEILING_M + 1e-9, "the simulated room is too low for this config"
 
+    plain_text_check()
     udp_video_check()
 
     for run in runs:
