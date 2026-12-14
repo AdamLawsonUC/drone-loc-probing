@@ -670,6 +670,11 @@ def build_app(server: Server):
     return app
 
 
+def safe_session_name(name: str) -> str:
+    """One folder per session: a date typed as 14/12/2026 must not become flights/14/12/2026..."""
+    return re.sub(r"[\\/]+", "-", str(name)).strip("-") or "session"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=None, help="key from configs/models.yaml")
@@ -694,6 +699,10 @@ def main() -> None:
     if args.floor_m is not None:
         shift_band(cfg, args.floor_m)
     session = args.session or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    if session != safe_session_name(session):
+        print(f"Session name {session!r} has a slash in it, which would put the files in nested folders. "
+              f"Using {safe_session_name(session)!r} instead.")
+        session = safe_session_name(session)
     kind = args.policy or ("dry-run" if (args.dry_run or not args.model) else "model")
     if kind == "pattern":
         policy = PatternPolicy(cfg["policy"].get("action_vocab"))

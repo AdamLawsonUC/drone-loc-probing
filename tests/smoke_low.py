@@ -56,6 +56,11 @@ def main():
     env = health["envelope"]
     assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (2, 20, 10, 30), env
     assert (env["max_vertical_mps"], env["max_horizontal_mps"]) == (0.5, 0.5), env
+    assert env["max_failed_requests"] == 10, env          # the app (v4.2) ends a run after this many failed requests
+    # a date typed with slashes must not become nested folders (14 Dec 2026: flights/14/12/2026_oval_free01)
+    assert fs.safe_session_name("14/12/2026_oval_free01") == "14-12-2026_oval_free01"
+    assert fs.safe_session_name("1214_oval_free01") == "1214_oval_free01"
+    assert fs.safe_session_name("a\\b") == "a-b" and fs.safe_session_name("/") == "session"
     assert health["prompts"] == [] and health["n_tasks"] == 16 and health["idle_prompt"] == "", health
     assert health["pilot_prompts"] is False
     assert total == 395, total                           # 6 min 35 s (version 5)
@@ -195,6 +200,7 @@ def main():
         assert (r["action"], r["note"]) == (move, ""), (move, r)      # nothing is refused, 150 m out or 60 m up
     env = fs.Server(Diver("hold"), copy.deepcopy(free_cfg), "smoke_free_health").health()["envelope"]
     assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"]) == (0, 120, 500), env
+    assert env["max_failed_requests"] == 10, env
 
     # ---------------------------------------------------------------- --floor-m does not apply
     try:

@@ -121,6 +121,15 @@ curl.exe -s http://localhost:8765/health
 ```
 Pass: a line of JSON containing `"status":"ok"`.
 
+For a flight, run the tunnel in a loop instead, so that it comes back by itself when the connection drops
+(PowerShell, one line; `Ctrl+C` twice stops it). The two `ServerAlive` settings make it notice a dead connection
+within about 10 seconds:
+```
+while ($true) { ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ExitOnForwardFailure=yes -N -g -L 8765:127.0.0.1:8765 -p <port> root@<address>; Start-Sleep -Seconds 1 }
+```
+The app (build v4.2 or later) keeps the run going through ten failed requests in a row, with the drone hovering,
+which is enough for the tunnel to come back. Not yet tried in a flight.
+
 **Test 2. The phone reaches it.** App address `http://<laptop Wi-Fi IPv4>:8765` (`ipconfig` on the laptop shows the
 IPv4 address), Test connection. Pass: `OK. Policy dry-run`, and a round trip time. Write the round trip down.
 

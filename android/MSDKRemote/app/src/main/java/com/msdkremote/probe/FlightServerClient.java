@@ -82,6 +82,8 @@ public class FlightServerClient
          * sent by the app (a fixed-script config). True for servers that do not say.
          */
         public boolean pilotPrompts = true;
+        /** Failed requests in a row after which the run ends; 0 when the server does not say. */
+        public int maxFailedRequests = 0;
         /** Battery level at which the run must end; 0 when the server sets none. */
         public double minBatteryPct = 0.0;
         public boolean tokenRequired = false;
@@ -170,6 +172,7 @@ public class FlightServerClient
                 health.gimbalMaxDeg = envelope.optDouble("gimbal_max_deg", 0.0);
                 health.geofenceRadiusM = envelope.optDouble("geofence_radius_m", Double.NaN);
                 health.minBatteryPct = finite(envelope.optDouble("min_battery_pct", 0.0));
+                health.maxFailedRequests = envelope.optInt("max_failed_requests", 0);
             }
 
             health.idlePrompt = json.optString("idle_prompt", "");

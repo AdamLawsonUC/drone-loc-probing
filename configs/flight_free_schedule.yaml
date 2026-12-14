@@ -25,6 +25,8 @@ envelope:
   gimbal_max_deg: 0        # level
   geofence_radius_m: 500   # out of reach in practice (the app needs a number to allow travel at all)
   min_battery_pct: 30      # at this battery level the app ends the run, hands back the sticks and says to land
+  max_failed_requests: 10  # requests with no reply, in a row, before the app ends the run; the drone hovers meanwhile.
+                           # App v4.2 or later reads this; older builds end the run at 3
   command_rate_hz: 1.0
   hold_on_stale_s: 3.0
 

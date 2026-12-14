@@ -39,7 +39,8 @@ Limits the app enforces whatever the model says (outdoor config, open ground):
 - height between 15 and 45 m above the take-off point; the run ends if the drone gets 5 m outside that
 - travel at most 2 m/s, and never further out once it is 40 m from where Start was pressed; the run ends at 50 m
 - no travel at all without a GPS position
-- a lost link means hover; three failed requests end the run
+- a lost link means hover; ten failed requests in a row end the run (three in app builds before v4.2 of
+  14 Dec 2026; a config can set its own number with `envelope.max_failed_requests`)
 - at 30% battery the run ends: the drone hovers, the sticks are yours, the phone sounds an alarm and the screen
   says to land. A run does not start at or below 30%
 
@@ -439,6 +440,18 @@ fit in one battery (about 3% a minute on 12 Dec).
 
 Status: tested in software (`python tests/smoke_low.py`). The camera script has been flown. The direction tasks
 have not: whether the model answers them with the right move is the first thing to read from the next flight.
+
+## 15. Link failures and session names (14 Dec 2026)
+
+A flight on 14 Dec was ended by the app after three failed requests in a row. From app build "v4.2 link 10" the run
+ends after ten in a row, or after the number the config gives as `envelope.max_failed_requests` (between 3 and 60).
+The drone hovers through each failed request, the script's timer keeps running, and no frame is recorded for a
+request that failed, so a bad link shows up as gaps in `commands.csv`. If the tunnel itself has died, no number of
+tries helps: restart it, or run it in a loop that restarts it (`docs/cloud_deploy.md`).
+
+Session names: `<date>_<site>_<kind><nn>` with the date as four digits and no slashes, for example
+`1214_oval_free01`. A slash in the name used to make nested folders (`flights/14/12/2026_oval_free01`); the flight
+server now turns slashes into dashes and says so when it starts.
 
 ## Limits to know about
 

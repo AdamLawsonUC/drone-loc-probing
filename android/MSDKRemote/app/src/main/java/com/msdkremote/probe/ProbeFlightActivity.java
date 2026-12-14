@@ -91,7 +91,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     private static final int PROBLEM_COLOR = Color.rgb(198, 40, 40);
 
     /** Shown in the title and the first log line. Change it whenever this screen changes. */
-    private static final String APP_BUILD_LABEL = "v4.1 no limits";
+    private static final String APP_BUILD_LABEL = "v4.2 link 10";
 
     /** In the order they are tried when the screen suggests a preset for a server. */
     private static final ProbeFlightRunner.Envelope[] PRESETS = {
@@ -238,7 +238,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         setRunningUi(false);
         setStatus("Tasks: not loaded yet. Press Test connection.", false);
         appendLog("App build: " + APP_BUILD_LABEL + " (low preset 2 to 20 m, timer tasks, task buttons, "
-                + "30% battery rule). " + installedText());
+                + "30% battery rule, 10 failed requests end a run). " + installedText());
         appendLog("1. Start the flight server (wolfgang or the cloud machine) and the tunnel on the laptop.\n"
                 + "2. Pick the preset that matches the server config, then Test connection.\n"
                 + "3. Take off, fly into the envelope, tick 'Model flies', Start.\n"

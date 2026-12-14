@@ -71,7 +71,9 @@ import dji.v5.manager.interfaces.IVirtualStickManager;
  *  - a reply older than the stale limit is ignored;
  *  - leaving the envelope or the fence by more than the margin, losing
  *    the aircraft link, losing the GPS position while travel is allowed,
- *    landing, or three failed requests in a row ends the run;
+ *    landing, or ten failed requests in a row (or the number the server
+ *    gives as max_failed_requests) ends the run; the drone hovers through
+ *    each failed request;
  *  - the battery reaching the limit (30 %, or more if the server asks
  *    for more) ends the run: the drone hovers, the sticks are the
  *    pilot's, and the screen says to land.
@@ -89,7 +91,11 @@ public class ProbeFlightRunner
 
     private static final long STICK_PERIOD_MS = 100;
     private static final long ACTION_TIMEOUT_S = 10;
-    private static final int MAX_CONSECUTIVE_FAILURES = 3;
+    // Failed requests in a row that end the run. It was 3 until 14 Dec 2026, when a short drop of the
+    // link ended a flight. The server can give its own number (envelope.max_failed_requests).
+    private static final int DEFAULT_MAX_FAILED_REQUESTS = 10;
+    private static final int MIN_MAX_FAILED_REQUESTS = 3;
+    private static final int MAX_MAX_FAILED_REQUESTS = 60;
     private static final int CLOCK_SYNC_SAMPLES = 5;
 
     /** Stick deflection (of 660) that counts as the pilot taking over. */
@@ -248,6 +254,7 @@ public class ProbeFlightRunner
     private int promptCount = 0;
 
     private volatile int minBatteryPct = MIN_BATTERY_PERCENT;
+    private volatile int maxFailedRequests = DEFAULT_MAX_FAILED_REQUESTS;
 
     // Effective envelope for this run (the server's, checked against the preset).
     private volatile double floorM;
@@ -404,6 +411,11 @@ public class ProbeFlightRunner
             listener.onTasks(health);
 
             minBatteryPct = (int) Math.max(MIN_BATTERY_PERCENT, Math.ceil(health.minBatteryPct));
+            maxFailedRequests = health.maxFailedRequests > 0
+                    ? Math.max(MIN_MAX_FAILED_REQUESTS, Math.min(MAX_MAX_FAILED_REQUESTS, health.maxFailedRequests))
+                    : DEFAULT_MAX_FAILED_REQUESTS;
+            listener.onInfo("Link: the run ends after " + maxFailedRequests
+                    + " failed requests in a row. The drone hovers while a request fails.");
 
             // 2. Home point for the geofence and for the distance telemetry.
             LocationCoordinate3D start = location;
@@ -551,8 +563,8 @@ public class ProbeFlightRunner
                     }
                 }
 
-                if (failures >= MAX_CONSECUTIVE_FAILURES)
-                    throw new RunAbort("Three failed requests in a row (" + note + ").");
+                if (failures >= maxFailedRequests)
+                    throw new RunAbort(failures + " failed requests in a row (" + note + ").");
 
                 if (!taskId.isEmpty() && !taskId.equals(lastTaskId)) {
                     lastTaskId = taskId;
