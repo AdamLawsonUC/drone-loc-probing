@@ -86,6 +86,11 @@ public class FlightServerClient
         public int maxFailedRequests = 0;
         /** Battery level at which the run must end; 0 when the server sets none. */
         public double minBatteryPct = 0.0;
+        /**
+         * Level the aircraft's own low-battery warning is to be set to (the remote controller beeps
+         * from there down); 0 when the server does not ask, and the aircraft's setting is then left alone.
+         */
+        public double aircraftBatteryWarningPct = 0.0;
         public boolean tokenRequired = false;
         public long rttMs = 0;
     }
@@ -172,6 +177,8 @@ public class FlightServerClient
                 health.gimbalMaxDeg = envelope.optDouble("gimbal_max_deg", 0.0);
                 health.geofenceRadiusM = envelope.optDouble("geofence_radius_m", Double.NaN);
                 health.minBatteryPct = finite(envelope.optDouble("min_battery_pct", 0.0));
+                health.aircraftBatteryWarningPct =
+                        finite(envelope.optDouble("aircraft_battery_warning_pct", 0.0));
                 health.maxFailedRequests = envelope.optInt("max_failed_requests", 0);
             }
 

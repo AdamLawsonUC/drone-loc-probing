@@ -91,7 +91,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
     private static final int PROBLEM_COLOR = Color.rgb(198, 40, 40);
 
     /** Shown in the title and the first log line. Change it whenever this screen changes. */
-    private static final String APP_BUILD_LABEL = "v4.2 link 10";
+    private static final String APP_BUILD_LABEL = "v4.3 battery 15";
 
     /** In the order they are tried when the screen suggests a preset for a server. */
     private static final ProbeFlightRunner.Envelope[] PRESETS = {
@@ -238,7 +238,8 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
         setRunningUi(false);
         setStatus("Tasks: not loaded yet. Press Test connection.", false);
         appendLog("App build: " + APP_BUILD_LABEL + " (low preset 2 to 20 m, timer tasks, task buttons, "
-                + "30% battery rule, 10 failed requests end a run). " + installedText());
+                + ProbeFlightRunner.MIN_BATTERY_PERCENT + "% battery rule, 10 failed requests end a run). "
+                + installedText());
         appendLog("1. Start the flight server (wolfgang or the cloud machine) and the tunnel on the laptop.\n"
                 + "2. Pick the preset that matches the server config, then Test connection.\n"
                 + "3. Take off, fly into the envelope, tick 'Model flies', Start.\n"
@@ -608,6 +609,7 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
                     setStatus("No connection to the flight server. Details are in the log.", true);
                 }
                 reportAircraftHeightLimit();
+                reportAircraftBatteryWarning(health);
                 buttonTest.setEnabled(true);
             });
         }, "ProbeFlightTest").start();
@@ -730,6 +732,126 @@ public class ProbeFlightActivity extends AppCompatActivity implements ProbeFligh
                             + "to %.0f m, so the drone stops there even if this app fails.",
                     ceiling, Math.max(20.0, ceiling + 5.0));
         return line;
+    }
+
+    // ==================== The drone's own low-battery warning ====================
+
+    /** DJI's name for the aircraft's low-battery warning level, and the range it accepts, in percent. */
+    private static final String BATTERY_WARNING_KEY = "LowBatteryWarningThreshold";
+    private static final int BATTERY_WARNING_MIN = 15;
+    private static final int BATTERY_WARNING_MAX = 50;
+
+    /**
+     * The aircraft has a low-battery warning level of its own, apart from this
+     * app's battery rule. From that level down the remote controller beeps
+     * without stopping. On the pilot's Mini 3 the beeping began where the runs
+     * ended, at 30 %, so with runs ending at 15 % it would sound through the
+     * last part of every run.
+     *
+     * This prints the aircraft's level. If the server config asks for a level
+     * (envelope.aircraft_battery_warning_pct) and the aircraft's differs, it
+     * sets the aircraft's to it and reads it back. DJI accepts 15 to 50 %, so
+     * the beeping cannot be moved below 15 % or turned off. The setting stays
+     * on the aircraft afterwards, also when it is flown with DJI Fly. Without
+     * the config line nothing on the aircraft is changed.
+     *
+     * The key is looked up by name at run time. If this SDK version does not
+     * have it, the line says so and nothing else is affected.
+     */
+    private void reportAircraftBatteryWarning(@Nullable FlightServerClient.Health health)
+    {
+        double asked = (health != null) ? health.aircraftBatteryWarningPct : 0.0;
+        final int wanted = (asked > 0)
+                ? Math.max(BATTERY_WARNING_MIN, Math.min(BATTERY_WARNING_MAX, (int) Math.round(asked)))
+                : 0;
+        try {
+            for (DJIKeyInfo<?> info : FlightControllerKey.getKeyList()) {
+                if (BATTERY_WARNING_KEY.equals(info.getIdentifier()) && info.isCanGet()) {
+                    readBatteryWarning(info, wanted, -1);
+                    return;
+                }
+            }
+            appendLog(batteryWarningUnknown("not readable from this app"));
+        }
+        catch (Exception e) {
+            Log.w(TAG, "Low-battery warning lookup failed", e);
+            appendLog(batteryWarningUnknown("not readable from this app"));
+        }
+    }
+
+    private static String batteryWarningUnknown(String why)
+    {
+        return "Drone's own low-battery warning: " + why + ". The controller may beep before a run ends.";
+    }
+
+    /** previous is -1 for the first read, and the level before the change for the read that follows one. */
+    private <T> void readBatteryWarning(DJIKeyInfo<T> info, int wanted, int previous)
+    {
+        KeyManager.getInstance().getValue(
+                DJIKey.create(info),
+                new CommonCallbacks.CompletionCallbackWithParam<T>() {
+                    @Override
+                    public void onSuccess(T value) {
+                        runOnUiThread(() -> onBatteryWarningRead(info, value, wanted, previous));
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull IDJIError error) {
+                        runOnUiThread(() -> appendLog(batteryWarningUnknown("no answer (" + error + ")")));
+                    }
+                });
+    }
+
+    private void onBatteryWarningRead(DJIKeyInfo<?> info, @Nullable Object value, int wanted, int previous)
+    {
+        if (!(value instanceof Integer)) {
+            appendLog(batteryWarningUnknown("the drone answered " + value));
+            return;
+        }
+        final int level = (Integer) value;
+        final String beeps = String.format(Locale.ENGLISH, " The controller beeps from %d%% down.", level);
+
+        if (previous >= 0) {
+            // The read that follows a change: say what the aircraft holds now, whatever was asked for.
+            appendLog(String.format(Locale.ENGLISH,
+                    "Drone's own low-battery warning: was %d%%, now %d%%%s. It stays on the drone, also under DJI Fly.",
+                    previous, level, (level == wanted) ? "" : " (asked for " + wanted + "%)") + beeps);
+            return;
+        }
+        if (wanted <= 0 || level == wanted) {
+            appendLog(String.format(Locale.ENGLISH, "Drone's own low-battery warning: %d%%.", level) + beeps);
+            return;
+        }
+        if (!info.isCanSet()) {
+            appendLog(String.format(Locale.ENGLISH,
+                    "Drone's own low-battery warning: %d%%. This app cannot change it to %d%%.", level, wanted)
+                    + beeps);
+            return;
+        }
+
+        @SuppressWarnings("unchecked")   // the value just read is an Integer, so this key holds Integers
+        DJIKeyInfo<Integer> typed = (DJIKeyInfo<Integer>) info;
+        setBatteryWarning(typed, wanted, level);
+    }
+
+    private void setBatteryWarning(DJIKeyInfo<Integer> info, int wanted, int before)
+    {
+        KeyManager.getInstance().setValue(
+                DJIKey.create(info),
+                Integer.valueOf(wanted),
+                new CommonCallbacks.CompletionCallback() {
+                    @Override
+                    public void onSuccess() {
+                        runOnUiThread(() -> readBatteryWarning(info, wanted, before));
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull IDJIError error) {
+                        runOnUiThread(() -> appendLog(String.format(Locale.ENGLISH,
+                                "Drone's own low-battery warning: %d%%. The drone refused %d%% (%s). "
+                                        + "The controller beeps from %d%% down.", before, wanted, error, before)));
+                    }
+                });
     }
 
     // ==================== Tasks for the model ====================

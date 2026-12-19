@@ -21,7 +21,11 @@ envelope:
   gimbal_min_deg: -90      # straight down
   gimbal_max_deg: 0        # level
   geofence_radius_m: 40    # horizontal distance from where Start was pressed; no move may carry the drone further out
-  min_battery_pct: 30      # at this battery level the app ends the run, hands back the sticks and says to land
+  min_battery_pct: 15      # at this battery level the app ends the run, hands back the sticks and says to land
+                           #   (30 until 19 Dec 2026)
+  aircraft_battery_warning_pct: 15   # the drone's own low-battery warning: the controller beeps from here down.
+                           #   The app sets the drone to this at Test connection (DJI accepts 15 to 50) and it
+                           #   stays on the drone. Without this line the app only reads the drone's level
   command_rate_hz: 1.0
   hold_on_stale_s: 3.0
 

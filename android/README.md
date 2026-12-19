@@ -52,8 +52,14 @@ If the patch does not apply (a fork that has moved on), do it by hand:
 - Tasks (28 Nov 2026): while a run is on, the setup fields make way for one button per prompt in the server's bank
   (`prompts` in the config, sent in `/health`) and a box for typed tasks. A press gives the model that task until
   the next press; the task's id, number and time go out with every frame. Holding a button shows its wording.
-- Battery: the run ends at 30% (or higher if the server's `envelope.min_battery_pct` asks for more). The drone
-  hovers, control is back with the pilot, the phone sounds an alarm. A run does not start at or below the limit.
+- Battery: the run ends at 15% (30% until 19 Dec 2026), or higher if the server's `envelope.min_battery_pct` asks
+  for more. The drone hovers, control is back with the pilot, the phone sounds a 3-second alarm tone. A run does
+  not start at or below the limit.
+- The drone's own low-battery warning (19 Dec 2026, build "v4.3 battery 15"): from that level down the remote
+  controller beeps without stopping, whatever this app does. "Test connection" prints the level. If the server
+  config gives `envelope.aircraft_battery_warning_pct`, the app sets the drone's level to it when they differ (DJI
+  accepts 15 to 50, so the beep cannot be moved below 15% or turned off) and reads it back. The setting stays on
+  the drone, also under DJI Fly. Without that config line the app only reads it. Not yet tried on a real Mini 3.
 - "Test connection" also prints the drone's own height limit (Max Altitude in DJI Fly), read by key name at run
   time. It only reads it. If the SDK has no such key, the line says so.
 - A command is held for two loop periods and then decays to hover, so a dropped link means hover.

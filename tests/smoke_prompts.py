@@ -138,7 +138,7 @@ def main():
     server = fs.Server(model, cfg, "smoke_model01", save_frames=True)
     health = server.health()
     env = health["envelope"]
-    assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (15, 45, 40, 30), env
+    assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (15, 45, 40, 15), env
     labels = [p["label"] for p in health["prompts"]]
     assert len(labels) == 12 and labels[:3] == ["Height 20 m", "Height 30 m", "Height 40 m"], labels
     assert all(set(p) == {"id", "label", "instruction"} for p in health["prompts"]), "targets must stay on the server"

@@ -74,7 +74,7 @@ import dji.v5.manager.interfaces.IVirtualStickManager;
  *    landing, or ten failed requests in a row (or the number the server
  *    gives as max_failed_requests) ends the run; the drone hovers through
  *    each failed request;
- *  - the battery reaching the limit (30 %, or more if the server asks
+ *  - the battery reaching the limit (15 %, or more if the server asks
  *    for more) ends the run: the drone hovers, the sticks are the
  *    pilot's, and the screen says to land.
  *
@@ -102,8 +102,11 @@ public class ProbeFlightRunner
     private static final int TAKEOVER_STICK_THRESHOLD = 120;
     private static final double GIMBAL_ROTATE_DURATION_S = 0.8;
 
-    /** The run ends when the aircraft battery is at or below this. The server may ask for more, never less. */
-    public static final int MIN_BATTERY_PERCENT = 30;
+    /**
+     * The run ends when the aircraft battery is at or below this. The server may ask for more, never less.
+     * It was 30 until 19 Dec 2026, when the pilot asked for 15.
+     */
+    public static final int MIN_BATTERY_PERCENT = 15;
     /** prompt_id of a task the pilot typed, as opposed to one of the server's prompts. */
     public static final String FREE_PROMPT_ID = "free";
 

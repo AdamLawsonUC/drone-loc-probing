@@ -54,9 +54,10 @@ def main():
     server = fs.Server(model, copy.deepcopy(base_cfg), "smoke_low01", save_frames=True)
     health = server.health()
     env = health["envelope"]
-    assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (2, 20, 10, 30), env
+    assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"], env["min_battery_pct"]) == (2, 20, 10, 15), env
     assert (env["max_vertical_mps"], env["max_horizontal_mps"]) == (0.5, 0.5), env
     assert env["max_failed_requests"] == 10, env          # the app (v4.2) ends a run after this many failed requests
+    assert env["aircraft_battery_warning_pct"] == 15, env  # the app (v4.3) sets the drone's own warning to this
     # a date typed with slashes must not become nested folders (14 Dec 2026: flights/14/12/2026_oval_free01)
     assert fs.safe_session_name("14/12/2026_oval_free01") == "14-12-2026_oval_free01"
     assert fs.safe_session_name("1214_oval_free01") == "1214_oval_free01"
@@ -201,6 +202,7 @@ def main():
     env = fs.Server(Diver("hold"), copy.deepcopy(free_cfg), "smoke_free_health").health()["envelope"]
     assert (env["floor_m"], env["ceiling_m"], env["geofence_radius_m"]) == (0, 120, 500), env
     assert env["max_failed_requests"] == 10, env
+    assert (env["min_battery_pct"], env["aircraft_battery_warning_pct"]) == (15, 15), env
 
     # ---------------------------------------------------------------- --floor-m does not apply
     try:

@@ -8,6 +8,8 @@ model watched; that is now only a fallback (section 10).
 timed script by itself with no buttons, and the server on wolfgang or on a rented GPU (`docs/cloud_deploy.md`).
 Sections 1 to 12 describe version 3 and still apply to flights with `configs/flight_explore.yaml`.
 
+**From 19 Dec 2026 a run ends at 15% battery, not 30% (section 16).** Where sections 1 to 14 say 30%, read 15%.
+
 What changed in version 3:
 
 - The pilot gives the model its tasks during the flight, with buttons in the app (one per prompt in the config's
@@ -452,6 +454,32 @@ tries helps: restart it, or run it in a loop that restarts it (`docs/cloud_deplo
 Session names: `<date>_<site>_<kind><nn>` with the date as four digits and no slashes, for example
 `1214_oval_free01`. A slash in the name used to make nested folders (`flights/14/12/2026_oval_free01`); the flight
 server now turns slashes into dashes and says so when it starts.
+
+## 16. Battery rule 15%, and the controller's own beep (19 Dec 2026)
+
+The pilot's decision, 19 Dec 2026, after `181226_grass_free01` stopped at 31% with a third of the battery unused:
+runs end at 15%, and the controller should not beep before then. From app build "v4.3 battery 15":
+
+- A run ends at 15% battery (was 30%) and does not start at or below 15%. Every Mini 3 config that names a limit
+  carries `min_battery_pct: 15`; a config that names none gets the app's 15%. The Tello's 20% is unchanged.
+- The drone has a low-battery warning level of its own. From that level down the remote controller beeps without
+  stopping, and nothing in the app can silence it. The pilot heard it begin when a run ended at 30%. The configs
+  now carry `aircraft_battery_warning_pct: 15`: when Test connection is pressed the app reads the drone's level,
+  sets it to 15% if it differs, reads it back, and prints a line such as
+  `Drone's own low-battery warning: was 30%, now 15%.` 15% is the lowest DJI accepts, so the controller beeps from
+  the moment a run ends on the battery. The setting stays on the drone, also when it is flown with DJI Fly. To put
+  it back, write the old number in the config line and press Test connection.
+- When a run ends on the battery the drone hovers, the sticks are the pilot's, the phone sounds its 3-second tone
+  and the screen says to land. Land at once. DJI's critical level is 10% by default (Mobile SDK documentation), and
+  the Mini 3 manual says the aircraft lands itself, with no way to cancel, when the battery is extremely low. At
+  about 3% a minute (12 Dec), 15% to 10% is under two minutes.
+
+Not yet seen on a real Mini 3: the drone accepting the new warning level, the level surviving a power cycle, the
+controller staying quiet between 30% and 15%, a run ending at 15%, and what the drone does by itself below 15%.
+Until a run has ended at 15% once, watch the battery yourself.
+
+Write in `notes.yaml` for the first flights with this build: the line Test connection printed, the battery level
+at which the controller began to beep, how the run ended, and the level after landing.
 
 ## Limits to know about
 
